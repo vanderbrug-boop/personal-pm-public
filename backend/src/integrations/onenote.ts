@@ -16,7 +16,12 @@ function getConfig() {
     throw new Error("ONENOTE_CLIENT_ID and ONENOTE_CLIENT_SECRET must be set");
   }
 
-  return { clientId, clientSecret, redirectUri, notebookName };
+  // Comma-separated list of section names to scan (empty = all sections)
+  const sectionsFilter = process.env.ONENOTE_SECTIONS
+    ? process.env.ONENOTE_SECTIONS.split(",").map((s) => s.trim().toLowerCase())
+    : [];
+
+  return { clientId, clientSecret, redirectUri, notebookName, sectionsFilter };
 }
 
 export function isOneNoteConnected(): boolean {
@@ -315,7 +320,7 @@ export async function scanOneNoteForTasks(): Promise<{
   pagesScanned: number;
   tasksCreated: number;
 }> {
-  const { notebookName } = getConfig();
+  const { notebookName, sectionsFilter } = getConfig();
 
   // Find the target notebook
   const notebooks = await listNotebooks();
@@ -330,8 +335,21 @@ export async function scanOneNoteForTasks(): Promise<{
     return { pagesScanned: 0, tasksCreated: 0 };
   }
 
-  // Get all sections
-  const sections = await getNotebookSections(targetNotebook.id);
+  // Get all sections, then filter to only the ones we want
+  const allSections = await getNotebookSections(targetNotebook.id);
+  const sections =
+    sectionsFilter.length > 0
+      ? allSections.filter((s) =>
+          sectionsFilter.includes(s.displayName.toLowerCase())
+        )
+      : allSections;
+
+  if (sectionsFilter.length > 0) {
+    console.log(
+      `OneNote scan: filtering to ${sections.length} sections: ${sections.map((s) => s.displayName).join(", ")}`
+    );
+  }
+
   let totalPagesScanned = 0;
   let totalTasksCreated = 0;
 
