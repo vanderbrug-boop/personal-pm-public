@@ -1,6 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Tool, MessageParam, ContentBlockParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages.js";
 import db from "./db.js";
+import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
+import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
+import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -97,6 +100,8 @@ When Marcel asks you to do something:
 - Use the available tools to take action immediately
 - Confirm what you did in your response
 - If the request is ambiguous (e.g. "mark the Vivek thing done" when there are multiple Vivek tasks), ask for clarification
+- You can scan Slack and email on demand — if Marcel asks "check my Slack" or "any new emails?", use the scan tools
+- You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -204,6 +209,36 @@ const CHAT_TOOLS: Tool[] = [
       required: ["category"],
     },
   },
+  {
+    name: "scan_slack",
+    description:
+      "Scan Marcel's Slack conversations right now for new messages and extract action items. Use when Marcel asks to check Slack, look for new messages, or catch up on what he missed.",
+    input_schema: {
+      type: "object" as const,
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: "scan_email",
+    description:
+      "Scan Marcel's Outlook email inbox right now for new messages and extract action items. Use when Marcel asks to check email or look for new emails.",
+    input_schema: {
+      type: "object" as const,
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: "sync_calendar",
+    description:
+      "Sync Marcel's calendars (Google and/or Microsoft) right now to get the latest events. Use when Marcel asks about today's schedule or wants a calendar refresh.",
+    input_schema: {
+      type: "object" as const,
+      properties: {},
+      required: [],
+    },
+  },
 ];
 
 interface TaskRow {
@@ -230,10 +265,10 @@ interface CalendarRow {
   category: string;
 }
 
-function executeToolCall(
+async function executeToolCall(
   toolName: string,
   toolInput: Record<string, unknown>
-): string {
+): Promise<string> {
   const now = new Date().toISOString();
 
   switch (toolName) {
@@ -326,6 +361,68 @@ function executeToolCall(
         )
         .all(category);
       return JSON.stringify(tasks);
+    }
+
+    case "scan_slack": {
+      if (!isSlackConnected()) {
+        return JSON.stringify({ error: "Slack is not connected. No SLACK_USER_TOKEN configured." });
+      }
+      try {
+        const result = await scanSlackMessages();
+        console.log(`Chat agent: triggered Slack scan — ${result.tasksCreated} new tasks`);
+        return JSON.stringify({
+          success: true,
+          channels_scanned: result.channelsScanned,
+          messages_scanned: result.messagesScanned,
+          tasks_created: result.tasksCreated,
+        });
+      } catch (err) {
+        console.error("Chat agent: Slack scan failed:", err);
+        return JSON.stringify({ error: `Slack scan failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+    }
+
+    case "scan_email": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft/Outlook is not connected. Visit /auth/microsoft to authorize." });
+      }
+      try {
+        const result = await scanEmails();
+        console.log(`Chat agent: triggered email scan — ${result.tasksCreated} new tasks`);
+        return JSON.stringify({
+          success: true,
+          messages_scanned: result.messagesScanned,
+          tasks_created: result.tasksCreated,
+        });
+      } catch (err) {
+        console.error("Chat agent: email scan failed:", err);
+        return JSON.stringify({ error: `Email scan failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+    }
+
+    case "sync_calendar": {
+      const results: Record<string, unknown> = {};
+      if (isGoogleConnected()) {
+        try {
+          const g = await syncCalendar();
+          results.google = { synced: g.synced, calendars: g.calendars };
+        } catch (err) {
+          results.google = { error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      if (isMicrosoftConnected()) {
+        try {
+          const m = await syncWorkCalendar();
+          results.microsoft = { synced: m.synced };
+        } catch (err) {
+          results.microsoft = { error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      if (Object.keys(results).length === 0) {
+        return JSON.stringify({ error: "No calendars connected." });
+      }
+      console.log(`Chat agent: triggered calendar sync`);
+      return JSON.stringify({ success: true, ...results });
     }
 
     default:
@@ -442,7 +539,7 @@ export async function handleChatMessage(userMessage: string): Promise<string> {
     const toolResults: ToolResultBlockParam[] = [];
     for (const block of assistantContent) {
       if (block.type === "tool_use") {
-        const result = executeToolCall(
+        const result = await executeToolCall(
           block.name,
           block.input as Record<string, unknown>
         );
