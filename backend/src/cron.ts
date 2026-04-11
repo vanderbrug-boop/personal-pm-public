@@ -23,9 +23,8 @@ export function startCronJobs() {
     }
   });
 
-  // Scan Slack every 30 minutes during work hours (8am-7pm PT, weekdays)
-  // Note: cron uses system timezone — set TZ=America/Los_Angeles in .env or deployment config
-  cron.schedule("*/30 8-19 * * 1-5", async () => {
+  // Scan Slack every 30 minutes
+  cron.schedule("*/30 * * * *", async () => {
     if (!isSlackConnected()) return;
 
     try {
@@ -39,6 +38,6 @@ export function startCronJobs() {
   });
 
   console.log(
-    "Cron jobs started (calendar: every 15 min, slack: every 30 min 8am-7pm PT weekdays)"
+    "Cron jobs started (calendar: every 15 min, slack: every 30 min)"
   );
 }
