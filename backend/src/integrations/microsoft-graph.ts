@@ -1,0 +1,449 @@
+import db from "../db.js";
+import { extractTasks } from "../agent.js";
+
+const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
+
+function getConfig() {
+  const clientId = process.env.MS_CLIENT_ID;
+  const clientSecret = process.env.MS_CLIENT_SECRET;
+  const tenantId = process.env.MS_TENANT_ID;
+  const redirectUri =
+    process.env.MS_REDIRECT_URI ||
+    "http://localhost:3001/auth/microsoft/callback";
+
+  if (!clientId || !clientSecret || !tenantId) {
+    throw new Error("MS_CLIENT_ID, MS_CLIENT_SECRET, and MS_TENANT_ID must be set");
+  }
+
+  return { clientId, clientSecret, tenantId, redirectUri };
+}
+
+export function isMicrosoftConnected(): boolean {
+  const row = db
+    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft'")
+    .get();
+  return !!row;
+}
+
+export function getAuthUrl(): string {
+  const { clientId, tenantId, redirectUri } = getConfig();
+  const scopes = "Mail.Read Calendars.Read User.Read offline_access";
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: "code",
+    redirect_uri: redirectUri,
+    scope: scopes,
+    response_mode: "query",
+  });
+
+  return `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/authorize?${params}`;
+}
+
+export async function handleCallback(code: string): Promise<void> {
+  const { clientId, clientSecret, tenantId, redirectUri } = getConfig();
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    redirect_uri: redirectUri,
+    grant_type: "authorization_code",
+    scope: "Mail.Read Calendars.Read User.Read offline_access",
+  });
+
+  const res = await fetch(
+    `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Token exchange failed: ${err}`);
+  }
+
+  const tokens = await res.json();
+  const now = new Date().toISOString();
+  const expiresAt = tokens.expires_in
+    ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    : null;
+
+  const existing = db
+    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft'")
+    .get() as { id: string } | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, scope = ?, tenant_id = ?, updated_at = ? WHERE provider = 'microsoft'`
+    ).run(
+      tokens.access_token,
+      tokens.refresh_token || null,
+      expiresAt,
+      tokens.scope || null,
+      tenantId,
+      now
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO oauth_tokens (id, provider, access_token, refresh_token, expires_at, scope, tenant_id, created_at, updated_at)
+       VALUES (?, 'microsoft', ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      tokens.access_token,
+      tokens.refresh_token || null,
+      expiresAt,
+      tokens.scope || null,
+      tenantId,
+      now,
+      now
+    );
+  }
+
+  console.log("Microsoft OAuth tokens stored successfully");
+}
+
+async function getAccessToken(): Promise<string> {
+  const tokenRow = db
+    .prepare("SELECT * FROM oauth_tokens WHERE provider = 'microsoft'")
+    .get() as
+    | {
+        access_token: string;
+        refresh_token: string | null;
+        expires_at: string | null;
+        tenant_id: string | null;
+      }
+    | undefined;
+
+  if (!tokenRow) {
+    throw new Error("Microsoft not connected — visit /auth/microsoft to authorize");
+  }
+
+  // Check if token is expired (with 5 min buffer)
+  if (tokenRow.expires_at) {
+    const expiresAt = new Date(tokenRow.expires_at).getTime();
+    const now = Date.now();
+    if (now > expiresAt - 5 * 60 * 1000) {
+      // Token expired or about to expire — refresh it
+      return refreshAccessToken(tokenRow.refresh_token, tokenRow.tenant_id);
+    }
+  }
+
+  return tokenRow.access_token;
+}
+
+async function refreshAccessToken(
+  refreshToken: string | null,
+  tenantId: string | null
+): Promise<string> {
+  if (!refreshToken) {
+    throw new Error("No refresh token — re-authorize at /auth/microsoft");
+  }
+
+  const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
+  const tenant = tenantId || configTenantId;
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+    scope: "Mail.Read Calendars.Read User.Read offline_access",
+  });
+
+  const res = await fetch(
+    `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Token refresh failed: ${err}`);
+  }
+
+  const tokens = await res.json();
+  const now = new Date().toISOString();
+  const expiresAt = tokens.expires_in
+    ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    : null;
+
+  db.prepare(
+    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ? WHERE provider = 'microsoft'`
+  ).run(tokens.access_token, tokens.refresh_token || null, expiresAt, now);
+
+  console.log("Microsoft access token refreshed");
+  return tokens.access_token;
+}
+
+async function graphGet(path: string): Promise<any> {
+  const token = await getAccessToken();
+  const res = await fetch(`${GRAPH_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Graph API error (${res.status}): ${err}`);
+  }
+
+  return res.json();
+}
+
+// ---- Email Scanning ----
+
+function getLastEmailSyncTime(): string | null {
+  const row = db
+    .prepare(
+      "SELECT last_email_datetime FROM email_sync_log ORDER BY synced_at DESC LIMIT 1"
+    )
+    .get() as { last_email_datetime: string | null } | undefined;
+  return row?.last_email_datetime || null;
+}
+
+function emailTaskExists(sourceUrl: string): boolean {
+  const row = db
+    .prepare("SELECT id FROM tasks WHERE source_url = ?")
+    .get(sourceUrl);
+  return !!row;
+}
+
+export async function scanEmails(): Promise<{
+  messagesScanned: number;
+  tasksCreated: number;
+}> {
+  const lastSync = getLastEmailSyncTime();
+
+  // Default to 2 hours ago if first scan
+  const sinceTime =
+    lastSync || new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+  let filterQuery = `receivedDateTime ge ${sinceTime}`;
+  const selectFields =
+    "subject,from,bodyPreview,receivedDateTime,webLink,isRead";
+
+  const data = await graphGet(
+    `/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=${selectFields}&$filter=${filterQuery}`
+  );
+
+  const messages = data.value || [];
+  if (messages.length === 0) {
+    // Log the sync even with no messages
+    db.prepare(
+      `INSERT INTO email_sync_log (id, messages_scanned, tasks_created, last_email_datetime)
+       VALUES (?, 0, 0, ?)`
+    ).run(crypto.randomUUID(), sinceTime);
+    return { messagesScanned: 0, tasksCreated: 0 };
+  }
+
+  // Build batch text for extraction
+  const relevantMessages: Array<{
+    subject: string;
+    from: string;
+    preview: string;
+    webLink: string;
+    receivedAt: string;
+  }> = [];
+
+  for (const msg of messages) {
+    const webLink = msg.webLink || `outlook:${msg.id}`;
+    if (emailTaskExists(webLink)) continue;
+
+    relevantMessages.push({
+      subject: msg.subject || "(no subject)",
+      from: msg.from?.emailAddress?.name || msg.from?.emailAddress?.address || "Unknown",
+      preview: msg.bodyPreview || "",
+      webLink,
+      receivedAt: msg.receivedDateTime,
+    });
+  }
+
+  let tasksCreated = 0;
+
+  if (relevantMessages.length > 0 && process.env.ANTHROPIC_API_KEY) {
+    const batchText = relevantMessages
+      .map(
+        (m) =>
+          `[Email from ${m.from}]\nSubject: ${m.subject}\n${m.preview}`
+      )
+      .join("\n\n---\n\n");
+
+    try {
+      const extracted = await extractTasks(batchText, "email");
+
+      for (let i = 0; i < extracted.length; i++) {
+        const task = extracted[i];
+        const sourceUrl =
+          relevantMessages[Math.min(i, relevantMessages.length - 1)]?.webLink ||
+          "";
+
+        if (sourceUrl && emailTaskExists(sourceUrl)) continue;
+
+        const now = new Date().toISOString();
+        const status = task.waiting_on ? "waiting" : "open";
+
+        db.prepare(
+          `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?)`
+        ).run(
+          crypto.randomUUID(),
+          task.title,
+          task.description || null,
+          task.category,
+          task.priority,
+          status,
+          sourceUrl,
+          task.due_date || null,
+          task.waiting_on || null,
+          now,
+          now
+        );
+        tasksCreated++;
+      }
+    } catch (err) {
+      console.error("Claude extraction failed for emails:", err);
+    }
+  }
+
+  // Log sync
+  const latestEmailTime =
+    messages[0]?.receivedDateTime || sinceTime;
+  db.prepare(
+    `INSERT INTO email_sync_log (id, messages_scanned, tasks_created, last_email_datetime)
+     VALUES (?, ?, ?, ?)`
+  ).run(crypto.randomUUID(), messages.length, tasksCreated, latestEmailTime);
+
+  console.log(
+    `Email scan: ${messages.length} messages, ${tasksCreated} new tasks`
+  );
+  return { messagesScanned: messages.length, tasksCreated };
+}
+
+// ---- Work Calendar Sync ----
+
+export async function syncWorkCalendar(): Promise<{ synced: number }> {
+  const now = new Date();
+  const startOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+  const endOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1
+  );
+
+  const data = await graphGet(
+    `/me/calendarView?startDateTime=${startOfDay.toISOString()}&endDateTime=${endOfDay.toISOString()}&$select=subject,start,end,location,webLink,organizer,isAllDay&$orderby=start/dateTime&$top=100`
+  );
+
+  const events = data.value || [];
+  let synced = 0;
+
+  const upsertStmt = db.prepare(`
+    INSERT INTO calendar_events (id, ms_event_id, provider, title, start_time, end_time, calendar_name, calendar_id, category, synced_at)
+    VALUES (?, ?, 'microsoft', ?, ?, ?, ?, ?, 'work', ?)
+    ON CONFLICT(ms_event_id) DO UPDATE SET
+      title = excluded.title,
+      start_time = excluded.start_time,
+      end_time = excluded.end_time,
+      calendar_name = excluded.calendar_name,
+      category = excluded.category,
+      synced_at = excluded.synced_at
+  `);
+
+  for (const event of events) {
+    if (!event.subject) continue;
+
+    let startTimeStr: string;
+    let endTimeStr: string;
+
+    if (event.isAllDay) {
+      startTimeStr = new Date(
+        startOfDay.getFullYear(),
+        startOfDay.getMonth(),
+        startOfDay.getDate(),
+        0, 0, 0
+      ).toISOString();
+      endTimeStr = new Date(
+        startOfDay.getFullYear(),
+        startOfDay.getMonth(),
+        startOfDay.getDate(),
+        23, 59, 59
+      ).toISOString();
+    } else {
+      // Graph returns dateTime in the event's time zone
+      startTimeStr = new Date(event.start.dateTime + "Z").toISOString();
+      endTimeStr = new Date(event.end.dateTime + "Z").toISOString();
+    }
+
+    const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
+    const eventId = event.id || crypto.randomUUID();
+
+    upsertStmt.run(
+      crypto.randomUUID(),
+      eventId,
+      title,
+      startTimeStr,
+      endTimeStr,
+      "Outlook Calendar",
+      "microsoft-primary",
+      new Date().toISOString()
+    );
+
+    synced++;
+  }
+
+  console.log(`Microsoft calendar sync: ${synced} events`);
+  return { synced };
+}
+
+export function getMicrosoftSyncStatus(): {
+  connected: boolean;
+  lastEmailSync: string | null;
+  lastCalendarSync: string | null;
+  recentEmailScans: Array<{
+    messages_scanned: number;
+    tasks_created: number;
+    synced_at: string;
+  }>;
+} {
+  const connected = isMicrosoftConnected();
+
+  const lastEmailSync = db
+    .prepare(
+      "SELECT synced_at FROM email_sync_log ORDER BY synced_at DESC LIMIT 1"
+    )
+    .get() as { synced_at: string } | undefined;
+
+  const lastCalendarSync = db
+    .prepare(
+      "SELECT synced_at FROM calendar_events WHERE provider = 'microsoft' ORDER BY synced_at DESC LIMIT 1"
+    )
+    .get() as { synced_at: string } | undefined;
+
+  const recentEmailScans = db
+    .prepare(
+      `SELECT messages_scanned, tasks_created, synced_at
+       FROM email_sync_log ORDER BY synced_at DESC LIMIT 10`
+    )
+    .all() as Array<{
+    messages_scanned: number;
+    tasks_created: number;
+    synced_at: string;
+  }>;
+
+  return {
+    connected,
+    lastEmailSync: lastEmailSync?.synced_at || null,
+    lastCalendarSync: lastCalendarSync?.synced_at || null,
+    recentEmailScans,
+  };
+}

@@ -7,6 +7,7 @@ import taskRoutes from "./routes/tasks.js";
 import calendarRoutes from "./routes/calendar.js";
 import authRoutes from "./routes/auth.js";
 import slackRoutes from "./routes/slack.js";
+import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
 
 // Validate required environment variables
@@ -47,6 +48,7 @@ app.route("/api/tasks", taskRoutes);
 app.route("/api/calendar", calendarRoutes);
 app.route("/auth", authRoutes);
 app.route("/api/integrations/slack", slackRoutes);
+app.route("/api/chat", chatRoutes);
 
 // Initialize database, start cron jobs, and start server
 initDb();

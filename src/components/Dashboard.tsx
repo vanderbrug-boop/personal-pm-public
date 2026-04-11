@@ -9,11 +9,12 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { AddTaskButton } from "@/components/AddTaskButton";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
-import { mockChatMessages } from "@/lib/mock-data";
+import { useChat } from "@/hooks/useChat";
 
 export function Dashboard() {
-  const { tasks, summary, loading, error, completeTask, updateTask, createTask } = useTasks();
+  const { tasks, summary, loading, error, completeTask, updateTask, createTask, refresh } = useTasks();
   const { events } = useCalendar();
+  const { messages, sendMessage, loading: chatLoading } = useChat(refresh);
   const [undoToast, setUndoToast] = useState<{ id: string; title: string } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -94,7 +95,7 @@ export function Dashboard() {
       <StatusBar counts={summary} />
       <CalendarView events={events} />
       <TaskList tasks={topTasks} onComplete={handleComplete} />
-      <ChatPanel initialMessages={mockChatMessages} />
+      <ChatPanel messages={messages} loading={chatLoading} onSend={sendMessage} />
       <AddTaskButton onCreate={createTask} />
 
       {/* Undo toast */}

@@ -7,6 +7,11 @@ import {
   isSlackConnected,
   scanSlackMessages,
 } from "./integrations/slack.js";
+import {
+  isMicrosoftConnected,
+  syncWorkCalendar,
+  scanEmails,
+} from "./integrations/microsoft-graph.js";
 
 export function startCronJobs() {
   // Sync Google Calendar every 15 minutes
@@ -16,10 +21,22 @@ export function startCronJobs() {
     try {
       const result = await syncCalendar();
       console.log(
-        `[cron] Calendar sync: ${result.synced} events from ${result.calendars} calendars`
+        `[cron] Google calendar sync: ${result.synced} events from ${result.calendars} calendars`
       );
     } catch (err) {
-      console.error("[cron] Calendar sync failed:", err);
+      console.error("[cron] Google calendar sync failed:", err);
+    }
+  });
+
+  // Sync Microsoft work calendar every 15 minutes
+  cron.schedule("*/15 * * * *", async () => {
+    if (!isMicrosoftConnected()) return;
+
+    try {
+      const result = await syncWorkCalendar();
+      console.log(`[cron] Microsoft calendar sync: ${result.synced} events`);
+    } catch (err) {
+      console.error("[cron] Microsoft calendar sync failed:", err);
     }
   });
 
@@ -37,7 +54,21 @@ export function startCronJobs() {
     }
   });
 
+  // Scan Outlook email every 30 minutes during work hours (8am-7pm PT, weekdays)
+  cron.schedule("*/30 8-19 * * 1-5", async () => {
+    if (!isMicrosoftConnected()) return;
+
+    try {
+      const result = await scanEmails();
+      console.log(
+        `[cron] Email scan: ${result.messagesScanned} messages, ${result.tasksCreated} new tasks`
+      );
+    } catch (err) {
+      console.error("[cron] Email scan failed:", err);
+    }
+  });
+
   console.log(
-    "Cron jobs started (calendar: every 15 min, slack: every 30 min)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours)"
   );
 }

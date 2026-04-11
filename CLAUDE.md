@@ -23,186 +23,233 @@ The core philosophy: **the system comes to Marcel, not the other way around.** N
 │  - OAuth integrations                           │
 │  - SQLite task store                            │
 └─────────────────────────────────────────────────┘
-        │              │              │
-   Slack API    MS Graph API   Google Calendar API
-   (AcuraStem)  (Outlook/Teams)  (family calendar)
+     │          │              │              │
+  Slack    MS Graph API   Google Calendar   Claude
+  API      (Email+Cal)   API (family)       API
 ```
 
 ## Build phases
 
 ### Phase 1: Dashboard UI + PWA shell ✅ COMPLETE
-- Next.js app with App Router
-- PWA manifest + service worker for "Add to Home Screen"
-- Dashboard UI with mock data
-- Color-coded life areas (blue=work, amber=home, purple=family, teal=creative)
+- Next.js app with App Router, PWA manifest, service worker
+- Dashboard UI with mock data, color-coded life areas
 - Deployed to Vercel
 
-### Phase 2: Backend + first integrations (CURRENT)
+### Phase 2: Backend + Google Calendar + Slack ✅ COMPLETE
+- Hono backend with SQLite on Railway
+- Task CRUD API + Claude-powered task extraction
+- Google Calendar sync (every 15 min)
+- Slack scanning for action items (every 30 min, 24/7)
+- Manual task creation via floating action button
+- Frontend connected to real backend API
+- Deployed: Vercel (frontend) + Railway (backend, auto-redeploy from git push)
 
-Phase 2 has four steps. The goal is to end with a dashboard showing REAL calendar data and REAL Slack-extracted tasks — not mock data.
+### Phase 3: Outlook integration + chat interface (CURRENT)
 
-#### Step 1: Backend service (Claude Code does all of this)
-Build a Hono server with SQLite database inside the `backend/` directory of this project. Wire up CRUD API for tasks. Connect Claude API for intelligence (action item extraction, task classification). Update the Phase 1 frontend to call the real backend API instead of reading mock data.
+Phase 3 has three steps. The goal is to end with: (1) work email scanned for action items, (2) work calendar merged into dashboard alongside family calendar, and (3) a chat interface where Marcel can manage tasks in natural language.
 
-**API endpoints to build:**
-```
-GET    /api/tasks                  — List tasks (filterable by category, status, priority)
-POST   /api/tasks                  — Create a task manually
-PATCH  /api/tasks/:id              — Update a task (status, priority, due date, etc.)
-DELETE /api/tasks/:id              — Soft-delete (archive) a task
-GET    /api/tasks/summary          — Status counts for the dashboard status bar
-GET    /api/calendar/today         — Today's merged calendar entries
-POST   /api/tasks/extract          — Send raw text to Claude, get back structured tasks
-GET    /api/health                 — Health check
-```
+#### Step 1: Microsoft Graph integration (email + work calendar)
 
-**The /api/tasks/extract endpoint is the brain.** It accepts raw text (a Slack message, an email body, meeting notes, or free-form input from Marcel) and calls Claude to:
-1. Identify any action items in the text
-2. For each action item, return: title, description, suggested category (work/home/family/creative), suggested priority, suggested due date (if mentioned or inferrable), who it's waiting on (if applicable)
-3. Store the extracted tasks in the database
+**How Microsoft Graph works (context for Claude Code):**
+- Microsoft Graph API (https://graph.microsoft.com/v1.0/) is the single endpoint for accessing Outlook email, calendar, contacts, Teams, etc.
+- Authentication uses OAuth 2.0 via Azure AD (Microsoft Entra ID). Marcel registers an app in the Azure portal, which gives a Client ID and Client Secret.
+- We use the **authorization code flow with PKCE** for delegated permissions (acting as Marcel, not as an application).
+- Scopes needed: `Mail.Read` (read email), `Calendars.Read` (read calendar), `User.Read` (get profile), `offline_access` (refresh tokens).
+- Access tokens expire after ~1 hour. Refresh tokens last 90 days but get renewed on each use, so as long as the cron runs regularly, auth stays alive.
+- **Client secrets expire** (max 2 years). Claude Code should log the expiry date on startup and warn if it's within 30 days.
 
-The Claude system prompt for extraction should know Marcel's context:
-- He is CSO of AcuraStem (a biotech company focused on ALS therapeutics)
-- He has a daughter Charlotte (11, 5th grade) with gymnastics and school activities
-- He is married to Belinda; they share a family Google Calendar
-- He is working on a creative animated YouTube series
-- Work tasks from Slack/email that mention experiments, data, meetings, follow-ups, approvals, or deadlines are high priority
-- Home tasks involving kids' school deadlines, medical appointments, or car/home maintenance are medium-high
-- Creative project tasks are medium unless there's a deadline
-
-**Frontend changes for Step 1:**
-- Replace all mock data imports with fetch() calls to the backend API
-- Add a manual task creation form (floating action button → modal with title, category, priority, optional due date)
-- Add swipe-to-complete or tap-to-mark-done on task cards
-- Status bar counts should come from /api/tasks/summary
-
-#### Step 2: Google Calendar integration
-
-**Marcel must do these steps manually (Claude Code cannot do them):**
-1. Go to https://console.cloud.google.com
-2. Click "Select a project" at the top → "New Project" → name it "Personal PM" → Create
-3. Wait for it to create, then select it
-4. In the left sidebar: "APIs & Services" → "Library"
-5. Search "Google Calendar API" → click it → click "Enable"
-6. In the left sidebar: "APIs & Services" → "Credentials"
-7. Click "+ Create Credentials" → "OAuth client ID"
-8. If prompted to configure consent screen: choose "External", fill in app name "Personal PM", your email for support email, and your email for developer contact. Add scope `https://www.googleapis.com/auth/calendar.readonly`. Save.
-9. Back in Credentials → "+ Create Credentials" → "OAuth client ID" → Application type: "Web application"
-10. Name: "Personal PM Backend"
-11. Under "Authorized redirect URIs", add: `http://localhost:3001/auth/google/callback`
-12. Click Create. Copy the Client ID and Client Secret.
-13. Claude Code will have created a `.env` file in the backend directory. Paste the values there.
+**Marcel must do these steps manually:**
+1. Go to https://portal.azure.com and sign in with your AcuraStem credentials
+2. In the search bar at the top, type "App registrations" and click the result under "Microsoft Entra ID"
+3. Click "+ New registration"
+4. Fill in:
+   - Name: "Personal PM"
+   - Supported account types: "Accounts in this organizational directory only" (single tenant — AcuraStem only)
+   - Redirect URI: Select "Web" from the dropdown, enter `http://localhost:3001/auth/microsoft/callback`
+5. Click "Register". You'll land on the app's overview page.
+6. Copy these two values (you'll need them for the .env file):
+   - **Application (client) ID** — this is your MS_CLIENT_ID
+   - **Directory (tenant) ID** — this is your MS_TENANT_ID
+7. In the left sidebar, click "Certificates & secrets"
+8. Click "+ New client secret"
+   - Description: "Personal PM Backend"
+   - Expires: Choose "24 months"
+9. Click "Add". **Immediately copy the "Value" column** (not the Secret ID) — this is your MS_CLIENT_SECRET. You can never see this value again after leaving this page.
+10. In the left sidebar, click "API permissions"
+11. Click "+ Add a permission" → "Microsoft Graph" → "Delegated permissions"
+12. Search for and check these permissions:
+    - `Mail.Read`
+    - `Calendars.Read`
+    - `User.Read` (should already be there)
+    - `offline_access` (should already be there)
+13. Click "Add permissions"
+14. If you see a "Grant admin consent for AcuraStem" button, click it and confirm. (If you don't see it, ask your admin to do this — but since you said you can access the portal, you likely have admin rights.)
+15. Paste MS_CLIENT_ID, MS_TENANT_ID, and MS_CLIENT_SECRET into the backend `.env` file.
 
 **Claude Code builds:**
-- OAuth2 flow: `/auth/google` redirects to Google consent, `/auth/google/callback` handles the token exchange
-- Token storage in SQLite (encrypted refresh token, access token, expiry)
-- Auto-refresh of expired access tokens
-- Calendar sync function: fetches today's events from ALL calendars the user has access to (Marcel shares a family Google Calendar with Belinda)
-- A cron job that syncs calendar data every 15 minutes
-- Each calendar event stored with: title, start_time, end_time, calendar_name, calendar_color (mapped to our category colors where possible)
-- The `/api/calendar/today` endpoint returns merged, sorted events from all synced calendars
-- Frontend CalendarView component updated to show real data with color-coded source indicators
 
-**New database table:**
+**OAuth flow:**
+- `/auth/microsoft` endpoint: redirects to `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize` with the right scopes
+- `/auth/microsoft/callback` endpoint: exchanges the authorization code for access + refresh tokens, stores them in the oauth_tokens table (provider = 'microsoft')
+- Token refresh logic: before any Graph API call, check if access token is expired; if so, use refresh token to get a new one via `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`
+- Use the `@microsoft/microsoft-graph-client` npm package for API calls, or plain fetch with the access token in the Authorization header (plain fetch is simpler and avoids dependency bloat — Claude Code should decide)
+
+**Email scanning:**
+- A cron job that runs every 30 minutes during work hours (8am-7pm PT, Mon-Fri)
+- Fetches recent emails from Marcel's inbox using: `GET /me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=subject,from,bodyPreview,receivedDateTime,webLink,isRead&$filter=receivedDateTime ge {last_scan_time}`
+- Only processes unread emails, or emails received since the last scan (track last scan time in a new table or reuse the pattern from slack_sync_log)
+- Sends each batch of email subjects + bodyPreview to the existing `/api/tasks/extract` endpoint
+- Deduplication: use the email's `webLink` or `id` as `source_url` to avoid creating duplicate tasks
+- Store email scan results in a new `email_sync_log` table
+
+**Work calendar sync:**
+- Fetches today's events using: `GET /me/calendarView?startDateTime={today_start}&endDateTime={today_end}&$select=subject,start,end,location,webLink,organizer&$orderby=start/dateTime`
+- Store work calendar events in the same `calendar_events` table, but with a `provider` column to distinguish Google vs Microsoft events
+- All work calendar events get `category: 'work'` (blue)
+- Cron: sync every 15 minutes (same schedule as Google Calendar sync)
+
+**New/modified database tables:**
 ```sql
-CREATE TABLE calendar_events (
+-- Add provider column to calendar_events (migration)
+ALTER TABLE calendar_events ADD COLUMN provider TEXT DEFAULT 'google' CHECK (provider IN ('google', 'microsoft'));
+ALTER TABLE calendar_events ADD COLUMN ms_event_id TEXT;
+
+-- Email scan log
+CREATE TABLE email_sync_log (
   id TEXT PRIMARY KEY,
-  google_event_id TEXT UNIQUE,
-  title TEXT NOT NULL,
-  start_time TEXT NOT NULL,
-  end_time TEXT NOT NULL,
-  calendar_name TEXT,
-  calendar_id TEXT,
-  category TEXT DEFAULT 'home' CHECK (category IN ('work', 'home', 'family', 'creative')),
+  messages_scanned INTEGER DEFAULT 0,
+  tasks_created INTEGER DEFAULT 0,
+  last_email_datetime TEXT,
   synced_at TEXT DEFAULT (datetime('now'))
 );
-
-CREATE TABLE oauth_tokens (
-  id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL UNIQUE,
-  access_token TEXT NOT NULL,
-  refresh_token TEXT,
-  expires_at TEXT,
-  scope TEXT,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
 ```
 
-**Calendar-to-category mapping logic:**
-- If the calendar name contains "AcuraStem" or "work" → category: work (blue)
-- If the calendar name contains "family" or "kids" or "Charlotte" → category: family (purple)
-- If the event title contains keywords like "gymnastics", "school", "pickup", "drop-off" → category: family (purple)
-- Default → category: home (amber)
-- Marcel can override these mappings later
+**New API endpoints:**
+```
+GET  /auth/microsoft                    — Start Microsoft OAuth flow
+GET  /auth/microsoft/callback           — Handle OAuth callback
+GET  /api/integrations/microsoft/status — Last sync times, token health
+```
 
-#### Step 3: Slack integration
+**Frontend changes for Step 1:**
+- CalendarView component: merge Microsoft calendar events with Google calendar events, both sorted by start time. Work events show with blue indicator, family events with purple, home with amber (same as before — just more data now).
+- The `/api/calendar/today` endpoint should return events from both providers, merged and sorted.
 
-**Marcel must do these steps manually:**
-1. Go to https://api.slack.com/apps
-2. Click "Create New App" → "From scratch"
-3. App Name: "Personal PM Bot", Workspace: select the AcuraStem workspace
-4. In the left sidebar: "OAuth & Permissions"
-5. Under "Bot Token Scopes", add these scopes:
-   - `channels:history` (read messages in public channels)
-   - `channels:read` (list channels)
-   - `groups:history` (read messages in private channels you're in)
-   - `groups:read` (list private channels)
-   - `im:history` (read DMs)
-   - `im:read` (list DMs)
-   - `users:read` (get user info for names)
-6. Click "Install to Workspace" at the top of the OAuth page → Allow
-7. Copy the "Bot User OAuth Token" (starts with xoxb-)
-8. In the left sidebar: "Basic Information" → copy the "Signing Secret"
-9. Paste both values into the `.env` file
+#### Step 2: Chat interface
+
+**API endpoints:**
+```
+POST /api/chat                         — Send a message, get agent response
+GET  /api/chat/history                 — Recent chat messages (last 50)
+```
+
+**The /api/chat endpoint is the conversational PM agent.** It receives Marcel's natural language message, plus context (current tasks, today's calendar), and returns Claude's response. Claude can also take actions: mark tasks done, change priorities, reschedule due dates, create new tasks.
 
 **Claude Code builds:**
-- Slack API client using `@slack/web-api`
-- A scan function that runs on a cron (every 30 minutes during work hours 8am-7pm PT):
-  1. Fetches recent messages from channels Marcel is in
-  2. Filters for messages that mention Marcel or are DMs to Marcel
-  3. Sends each message batch to Claude via /api/tasks/extract
-  4. Claude identifies action items and creates tasks automatically
-  5. Deduplication: check if a task with the same source_url (Slack message permalink) already exists before creating
-- Store the Slack message permalink as `source_url` so Marcel can click through to the original message
-- A `/api/integrations/slack/status` endpoint showing last sync time and message count
 
-**Slack action item extraction prompt guidance for Claude:**
-Messages that are action items: someone asking Marcel to do something, approve something, review something, schedule something, follow up on something, make a decision about something.
-Messages that are NOT action items: FYI/informational messages, social chat, automated bot messages, messages Marcel sent (those are things HE asked others to do — those go to "waiting" status with waiting_on set to the recipient).
+**Backend — chat agent:**
+- The `/api/chat` endpoint:
+  1. Receives `{ message: string }` from the frontend
+  2. Fetches current context: open tasks (with age, priority, category), today's calendar, overdue count
+  3. Builds a Claude API call with a system prompt (see below) + context + chat history (last 20 messages)
+  4. Claude responds with both a natural language reply AND optional tool calls
+  5. Store both the user message and assistant response in the `chat_messages` table
+  6. Return the response to the frontend
 
-#### Step 4: Deploy backend to Railway
+**Tool use for the chat agent:**
+Claude should have these tools available via the Anthropic tool_use API:
+
+```json
+[
+  {
+    "name": "mark_task_done",
+    "description": "Mark a task as completed",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "task_id": { "type": "string" },
+        "task_title": { "type": "string", "description": "For confirmation in the response" }
+      },
+      "required": ["task_id"]
+    }
+  },
+  {
+    "name": "update_task",
+    "description": "Update a task's priority, due date, category, or status",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "task_id": { "type": "string" },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "due_date": { "type": "string", "description": "ISO date string" },
+        "category": { "type": "string", "enum": ["work", "home", "family", "creative"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "waiting", "done"] }
+      },
+      "required": ["task_id"]
+    }
+  },
+  {
+    "name": "create_task",
+    "description": "Create a new task",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["work", "home", "family", "creative"] },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "due_date": { "type": "string", "description": "ISO date string, optional" }
+      },
+      "required": ["title", "category"]
+    }
+  },
+  {
+    "name": "get_tasks_by_category",
+    "description": "Get all open tasks for a specific life area",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["work", "home", "family", "creative"] }
+      },
+      "required": ["category"]
+    }
+  }
+]
+```
+
+When Claude uses a tool, the backend executes it against the database, then calls Claude again with the tool result to get the final natural language response. This is the standard Anthropic tool_use loop.
+
+**Frontend — chat panel:**
+- The ChatPanel component (already stubbed from Phase 1) becomes active
+- Positioned at the bottom of the dashboard, collapsed by default showing last agent message
+- Tap to expand into a full-height chat view with message history and text input
+- Messages from the agent are left-aligned (gray bubble), messages from Marcel are right-aligned (blue bubble)
+- When the agent takes an action (marks task done, changes priority), the dashboard data should refresh automatically
+- The text input should support sending on Enter (desktop) and have a send button (mobile)
+- Show a typing indicator while waiting for the agent response
+
+**Chat UX considerations:**
+- On mobile, the expanded chat should be a slide-up panel covering most of the screen (not a full page navigation — the user should feel like they're still "in" the dashboard)
+- When collapsed, show the most recent agent message as a preview line, like a notification
+- If the agent took an action, show a small inline confirmation: "Done — marked 'Reply to Vivek' as complete"
+
+#### Step 3: Deploy and update Railway
 
 **Marcel must do these steps manually:**
-1. Go to https://railway.app and sign up (can use GitHub login)
-2. Click "New Project" → "Deploy from GitHub repo"
-3. Select the personal_pm repository
-4. Railway will auto-detect the backend — set the root directory to `/backend`
-5. Go to the "Variables" tab and add all the environment variables from the `.env` file:
-   - ANTHROPIC_API_KEY
-   - GOOGLE_CLIENT_ID
-   - GOOGLE_CLIENT_SECRET
-   - SLACK_BOT_TOKEN
-   - SLACK_SIGNING_SECRET
-   - FRONTEND_URL (your Vercel deployment URL)
-6. Railway will auto-deploy. Copy the deployment URL (something like personal-pm-backend-production.up.railway.app)
-7. Update the frontend's environment variable to point to this URL instead of localhost
+1. Go to Railway dashboard → your Personal PM backend service → Variables tab
+2. Add three new environment variables:
+   - `MS_CLIENT_ID` (from Azure portal step 6)
+   - `MS_CLIENT_SECRET` (from Azure portal step 9)
+   - `MS_TENANT_ID` (from Azure portal step 6)
+3. Railway will auto-redeploy from the git push
+4. After deployment, go to Azure portal → App registrations → Personal PM → Authentication
+5. Add a new redirect URI: `https://<your-railway-url>/auth/microsoft/callback`
+6. Visit `https://<your-railway-url>/auth/microsoft` in your browser to authorize the app with your AcuraStem account
+7. You'll be redirected to Microsoft login → consent screen → back to your app. After this, email scanning and work calendar sync will start automatically.
 
 **Claude Code builds:**
-- A Dockerfile for the backend
-- A `railway.toml` or `nixpacks.toml` config file
-- CORS configuration that allows requests from the Vercel frontend URL
-- Environment variable validation on startup (crash with clear error if required vars are missing)
-- A volume mount for the SQLite database file so it persists across deployments
-
-**Post-deployment, Marcel needs to update Google OAuth redirect URI:**
-1. Go back to https://console.cloud.google.com → Credentials
-2. Edit the OAuth client → add the Railway URL callback: `https://<your-railway-url>/auth/google/callback`
-
-### Phase 3: Outlook email + chat interface (FUTURE)
-- Microsoft Graph API integration (Outlook email scanning + work calendar)
-- Chat panel connected to Claude agent backend
-- Natural language task management ("push X to Thursday", "what's overdue at work")
+- Update the Dockerfile if any new dependencies were added
+- Update .env.example with the new Microsoft variables
+- Verify CORS still allows the Vercel frontend URL
 
 ### Phase 4: Morning briefing + push notifications (FUTURE)
 - Cron job: 6:30 AM PT morning briefing generation
@@ -240,45 +287,50 @@ These match Marcel's existing calendar color conventions:
 
 ### Dashboard layout (top to bottom)
 1. **Header**: Greeting + date + avatar
-2. **Status bar**: Three metric cards (overdue / due soon / on track) — from /api/tasks/summary
-3. **Today's calendar**: Merged Google Calendar entries, color-coded by category
-4. **Needs attention**: Agent's top picks, with age badges and source labels — from /api/tasks
+2. **Status bar**: Three metric cards (overdue / due soon / on track)
+3. **Today's calendar**: Merged Google + Outlook calendar entries, color-coded
+4. **Needs attention**: Agent's top picks, with age badges and source labels
 5. **Add task button**: Floating action button → modal for manual task creation
-6. **Chat panel**: Conversation with PM agent (Phase 3)
+6. **Chat panel**: Collapsed at bottom showing last agent message, expandable to full chat
 
 ### Responsive behavior
 - Mobile (< 640px): Single column, full-width cards
-- Tablet/Desktop (≥ 640px): Can use wider layout but keep content max-width ~480px for readability
+- Tablet/Desktop (≥ 640px): Wider layout, max-width ~480px for content
 
 ## Tech stack
 
 ### Frontend
-- Next.js 14+ (App Router)
-- TypeScript
-- Tailwind CSS
-- next-pwa (or @ducanh2912/next-pwa) for PWA support
+- Next.js 14+ (App Router), TypeScript, Tailwind CSS
+- next-pwa for PWA support
 - Deployed on Vercel
 
 ### Backend
-- Node.js + Hono (lightweight, fast)
+- Node.js + Hono
 - better-sqlite3 for SQLite
 - @anthropic-ai/sdk for Claude API calls
 - googleapis for Google Calendar
 - @slack/web-api for Slack
+- @microsoft/microsoft-graph-client (or plain fetch) for Microsoft Graph
 - node-cron for scheduled jobs
 - Deployed on Railway
 
 ### Environment variables (backend/.env)
 ```
-# Required — Marcel has this
+# Required
 ANTHROPIC_API_KEY=
 
-# Google Calendar OAuth (Step 2 — Marcel creates at console.cloud.google.com)
+# Google Calendar OAuth
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:3001/auth/google/callback
 
-# Slack (Step 3 — Marcel creates at api.slack.com/apps)
+# Microsoft Graph OAuth (Phase 3)
+MS_CLIENT_ID=
+MS_CLIENT_SECRET=
+MS_TENANT_ID=
+MS_REDIRECT_URI=http://localhost:3001/auth/microsoft/callback
+
+# Slack
 SLACK_BOT_TOKEN=
 SLACK_SIGNING_SECRET=
 
@@ -310,14 +362,18 @@ CREATE TABLE tasks (
 
 CREATE TABLE calendar_events (
   id TEXT PRIMARY KEY,
-  google_event_id TEXT UNIQUE,
+  google_event_id TEXT,
+  ms_event_id TEXT,
+  provider TEXT DEFAULT 'google' CHECK (provider IN ('google', 'microsoft')),
   title TEXT NOT NULL,
   start_time TEXT NOT NULL,
   end_time TEXT NOT NULL,
   calendar_name TEXT,
   calendar_id TEXT,
   category TEXT DEFAULT 'home' CHECK (category IN ('work', 'home', 'family', 'creative')),
-  synced_at TEXT DEFAULT (datetime('now'))
+  synced_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(google_event_id),
+  UNIQUE(ms_event_id)
 );
 
 CREATE TABLE oauth_tokens (
@@ -327,6 +383,7 @@ CREATE TABLE oauth_tokens (
   refresh_token TEXT,
   expires_at TEXT,
   scope TEXT,
+  tenant_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -339,6 +396,14 @@ CREATE TABLE slack_sync_log (
   latest_ts TEXT,
   messages_scanned INTEGER DEFAULT 0,
   tasks_created INTEGER DEFAULT 0,
+  synced_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE email_sync_log (
+  id TEXT PRIMARY KEY,
+  messages_scanned INTEGER DEFAULT 0,
+  tasks_created INTEGER DEFAULT 0,
+  last_email_datetime TEXT,
   synced_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -391,26 +456,30 @@ If a message is FROM Marcel (he sent it), the action items are things he asked O
 Return ONLY valid JSON. No explanation, no markdown formatting.
 ```
 
-## Commands
+## Claude system prompt for chat agent
 
-```bash
-# Frontend development (from project root)
-npm run dev              # Start Next.js dev server on localhost:3000
+When calling Claude via /api/chat, use this system prompt. Include the current task and calendar context in the user message, not in the system prompt.
 
-# Backend development (from backend/ directory)
-cd backend
-npm run dev              # Start Hono dev server on localhost:3001
+```
+You are Marcel's personal project manager. You help him manage his tasks, calendar, and priorities across all areas of his life. You have access to his task database and can take actions on his behalf.
 
-# Run both simultaneously (from project root, if concurrently is set up)
-npm run dev:all          # Starts both frontend and backend
+Your personality:
+- Direct and concise — Marcel is busy, don't waste his words
+- Opinionated — when he asks what to focus on, give a clear recommendation with reasoning
+- Proactive — if you notice something concerning (task aging out, overdue items, scheduling conflict), mention it
+- Context-aware — you know he's CSO of AcuraStem (biotech/ALS), has a daughter Charlotte (11), wife Belinda, and is building an animated YouTube series
 
-# Build & deploy
-npm run build            # Production build (frontend)
-cd backend && npm run build  # Production build (backend)
+When Marcel asks you to do something:
+- Use the available tools to take action immediately
+- Confirm what you did in your response
+- If the request is ambiguous (e.g. "mark the Vivek thing done" when there are multiple Vivek tasks), ask for clarification
 
-# Database
-cd backend && npm run db:reset    # Reset and re-create database tables
-cd backend && npm run db:seed     # Seed with sample tasks for testing
+When Marcel asks about his tasks or priorities:
+- Reference specific tasks by name, with their age and priority
+- If he asks "what should I do next?", pick the single highest-impact item and explain why
+- Group by category (work/home/family/creative) when showing overviews
+
+Keep responses short — 2-3 sentences for actions, a short paragraph for overviews. This is a chat, not a report.
 ```
 
 ## File structure
@@ -438,39 +507,42 @@ personal_pm/
 │   │   ├── CalendarView.tsx
 │   │   ├── TaskList.tsx
 │   │   ├── TaskCard.tsx
-│   │   ├── AddTaskModal.tsx       # NEW — manual task creation
-│   │   ├── AddTaskButton.tsx      # NEW — floating action button
-│   │   ├── ChatPanel.tsx          # Phase 3
-│   │   └── ChatMessage.tsx        # Phase 3
+│   │   ├── AddTaskModal.tsx
+│   │   ├── AddTaskButton.tsx
+│   │   ├── ChatPanel.tsx          # Phase 3 — activated
+│   │   ├── ChatMessage.tsx        # Phase 3 — activated
+│   │   └── ChatInput.tsx          # Phase 3 — new
 │   ├── lib/
 │   │   ├── types.ts
-│   │   ├── api.ts                 # NEW — fetch wrapper for backend calls
+│   │   ├── api.ts
 │   │   ├── colors.ts
 │   │   └── utils.ts
 │   └── hooks/
-│       ├── useTasks.ts            # NEW — task data fetching + mutations
-│       ├── useCalendar.ts         # NEW — calendar data fetching
-│       └── useChat.ts             # Phase 3
+│       ├── useTasks.ts
+│       ├── useCalendar.ts
+│       └── useChat.ts             # Phase 3 — activated
 └── backend/
     ├── package.json
     ├── tsconfig.json
     ├── Dockerfile
-    ├── .env                       # Local env vars (gitignored)
-    ├── .env.example               # Template with all required vars
+    ├── .env
+    ├── .env.example
     ├── src/
-    │   ├── index.ts               # Hono server entry, routes, CORS, middleware
-    │   ├── db.ts                  # SQLite setup, table creation, migrations
-    │   ├── agent.ts               # Claude API: task extraction, classification
-    │   ├── cron.ts                # Scheduled jobs: calendar sync, Slack scan
+    │   ├── index.ts
+    │   ├── db.ts
+    │   ├── agent.ts               # Task extraction + chat agent
+    │   ├── cron.ts
     │   ├── routes/
-    │   │   ├── tasks.ts           # Task CRUD endpoints
-    │   │   ├── calendar.ts        # Calendar endpoints
-    │   │   └── auth.ts            # OAuth endpoints (Google, future: Microsoft)
+    │   │   ├── tasks.ts
+    │   │   ├── calendar.ts
+    │   │   ├── chat.ts            # Phase 3 — new
+    │   │   └── auth.ts            # Google + Microsoft OAuth
     │   └── integrations/
-    │       ├── google-calendar.ts # Google Calendar API client + sync logic
-    │       └── slack.ts           # Slack API client + message scanning
+    │       ├── google-calendar.ts
+    │       ├── microsoft-graph.ts # Phase 3 — new
+    │       └── slack.ts
     └── data/
-        └── .gitkeep               # pm.db created at runtime, gitignored
+        └── .gitkeep
 ```
 
 ## Notes for Claude Code
@@ -481,16 +553,16 @@ personal_pm/
 - Use TypeScript throughout, strict mode.
 - Tailwind for styling — no CSS modules or styled-components.
 - Keep components small and composable.
-- PWA manifest needs: name, short_name, icons, start_url, display: standalone, theme_color, background_color.
-- The app should feel fast and native on iOS Safari.
-- For Phase 2: build the backend as a separate package in the `backend/` directory with its own package.json and tsconfig. Do NOT try to make it a Next.js API route — it runs as a separate service.
-- When creating the .env file, also create a .env.example with all required variables (empty values) and add .env to .gitignore.
+- The backend is a separate package in the `backend/` directory with its own package.json.
 - Generate UUIDs for all database primary keys using crypto.randomUUID().
 - All timestamps in the database should be ISO 8601 format in UTC.
-- The backend should log clearly to stdout: "Server started on port 3001", "Calendar sync complete: 12 events", "Slack scan: 3 new tasks extracted", etc.
+- The backend should log clearly to stdout.
+- For database migrations (e.g. adding provider column to calendar_events): check if the column exists before attempting ALTER TABLE to avoid crashes on restart.
+- Microsoft Graph token refresh is critical — always check token expiry before API calls, and refresh proactively. Log a warning on startup if the client secret expires within 30 days.
+- The chat agent uses Anthropic's tool_use feature. Handle the tool use loop properly: send initial request → if Claude returns tool_use blocks → execute the tools → send tool results back to Claude → get final text response.
 
-## Phase 2 launch prompt
+## Phase 3 launch prompt
 
-Use this prompt to kick off Phase 2 in Claude Code:
+Use this prompt to kick off Phase 3 in Claude Code:
 
-> Build Phase 2. Start with Step 1: create the backend service in the `backend/` directory — Hono server, SQLite database with all tables from the data model, task CRUD API, and Claude API integration for task extraction. Then update the frontend to call the real backend API instead of mock data, and add a floating action button for manual task creation. Run both servers and verify they work together. After Step 1 is working, move to Step 2 (Google Calendar) — create the OAuth flow and calendar sync, then pause and tell me exactly what I need to do in Google Cloud Console.
+> Build Phase 3. Start with Step 1: Microsoft Graph integration. Add the Microsoft OAuth flow (/auth/microsoft and /auth/microsoft/callback), email scanning cron (every 30 min during work hours), and work calendar sync (every 15 min). Add the provider column to calendar_events via migration. Update the /api/calendar/today endpoint to merge Google and Microsoft events. Then pause and tell me exactly what I need to do in the Azure portal to create the app registration. After I've done that and we've tested email scanning, move to Step 2: build the chat interface — backend /api/chat endpoint with tool use, and the frontend ChatPanel with the slide-up mobile UX.

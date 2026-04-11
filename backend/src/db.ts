@@ -82,7 +82,46 @@ export function initDb() {
       generated_at TEXT DEFAULT (datetime('now')),
       acknowledged INTEGER DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS email_sync_log (
+      id TEXT PRIMARY KEY,
+      messages_scanned INTEGER DEFAULT 0,
+      tasks_created INTEGER DEFAULT 0,
+      last_email_datetime TEXT,
+      synced_at TEXT DEFAULT (datetime('now'))
+    );
   `);
+
+  // Migrations: add columns that may not exist yet
+  const columns = db
+    .prepare("PRAGMA table_info(calendar_events)")
+    .all() as Array<{ name: string }>;
+  const colNames = columns.map((c) => c.name);
+
+  if (!colNames.includes("provider")) {
+    db.exec(
+      `ALTER TABLE calendar_events ADD COLUMN provider TEXT DEFAULT 'google' CHECK (provider IN ('google', 'microsoft'))`
+    );
+    console.log("Migration: added provider column to calendar_events");
+  }
+  if (!colNames.includes("ms_event_id")) {
+    db.exec(
+      `ALTER TABLE calendar_events ADD COLUMN ms_event_id TEXT`
+    );
+    db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ms_event_id ON calendar_events(ms_event_id) WHERE ms_event_id IS NOT NULL`
+    );
+    console.log("Migration: added ms_event_id column to calendar_events");
+  }
+
+  // Add tenant_id to oauth_tokens if not present
+  const tokenCols = db
+    .prepare("PRAGMA table_info(oauth_tokens)")
+    .all() as Array<{ name: string }>;
+  if (!tokenCols.map((c) => c.name).includes("tenant_id")) {
+    db.exec(`ALTER TABLE oauth_tokens ADD COLUMN tenant_id TEXT`);
+    console.log("Migration: added tenant_id column to oauth_tokens");
+  }
 
   console.log("Database initialized");
 }

@@ -5,6 +5,13 @@ import {
   isGoogleConnected,
   syncCalendar,
 } from "../integrations/google-calendar.js";
+import {
+  getAuthUrl as getMsAuthUrl,
+  handleCallback as handleMsCallback,
+  isMicrosoftConnected,
+  syncWorkCalendar,
+  getMicrosoftSyncStatus,
+} from "../integrations/microsoft-graph.js";
 
 const auth = new Hono();
 
@@ -71,6 +78,57 @@ auth.post("/google/sync", async (c) => {
     console.error("Calendar sync error:", msg);
     return c.json({ error: msg }, 500);
   }
+});
+
+// ---- Microsoft OAuth ----
+
+// GET /auth/microsoft — redirect to Microsoft consent screen
+auth.get("/microsoft", (c) => {
+  try {
+    const url = getMsAuthUrl();
+    return c.redirect(url);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "OAuth error";
+    console.error("Microsoft OAuth error:", msg);
+    return c.json({ error: msg }, 500);
+  }
+});
+
+// GET /auth/microsoft/callback — handle the OAuth callback
+auth.get("/microsoft/callback", async (c) => {
+  const code = c.req.query("code");
+  if (!code) {
+    return c.json({ error: "No authorization code received" }, 400);
+  }
+
+  try {
+    await handleMsCallback(code);
+
+    // Trigger initial calendar sync
+    const result = await syncWorkCalendar();
+
+    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+    return c.html(`
+      <html>
+        <body style="font-family: -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f9fafb;">
+          <div style="text-align: center; padding: 2rem;">
+            <h2 style="color: #0C447C;">Microsoft Account Connected</h2>
+            <p style="color: #6b7280;">Synced ${result.synced} work calendar events. Email scanning will start automatically.</p>
+            <a href="${frontendUrl}" style="display: inline-block; margin-top: 1rem; padding: 0.75rem 1.5rem; background: #185FA5; color: white; border-radius: 8px; text-decoration: none;">Return to Dashboard</a>
+          </div>
+        </body>
+      </html>
+    `);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Callback error";
+    console.error("Microsoft callback error:", msg);
+    return c.json({ error: msg }, 500);
+  }
+});
+
+// GET /auth/microsoft/status — check connection status
+auth.get("/microsoft/status", (c) => {
+  return c.json(getMicrosoftSyncStatus());
 });
 
 export default auth;

@@ -1,4 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { Tool, MessageParam, ContentBlockParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages.js";
+import db from "./db.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -79,4 +81,405 @@ export async function extractTasks(
     console.error("Failed to parse Claude response:", responseText);
     return [];
   }
+}
+
+// ─── Chat Agent ─────────────────────────────────────────────────────────────
+
+const CHAT_SYSTEM_PROMPT = `You are Marcel's personal project manager. You help him manage his tasks, calendar, and priorities across all areas of his life. You have access to his task database and can take actions on his behalf.
+
+Your personality:
+- Direct and concise — Marcel is busy, don't waste his words
+- Opinionated — when he asks what to focus on, give a clear recommendation with reasoning
+- Proactive — if you notice something concerning (task aging out, overdue items, scheduling conflict), mention it
+- Context-aware — you know he's CSO of AcuraStem (biotech/ALS), has a daughter Charlotte (11), wife Belinda, and is building an animated YouTube series
+
+When Marcel asks you to do something:
+- Use the available tools to take action immediately
+- Confirm what you did in your response
+- If the request is ambiguous (e.g. "mark the Vivek thing done" when there are multiple Vivek tasks), ask for clarification
+
+When Marcel asks about his tasks or priorities:
+- Reference specific tasks by name, with their age and priority
+- If he asks "what should I do next?", pick the single highest-impact item and explain why
+- Group by category (work/home/family/creative) when showing overviews
+
+Keep responses short — 2-3 sentences for actions, a short paragraph for overviews. This is a chat, not a report.`;
+
+const CHAT_TOOLS: Tool[] = [
+  {
+    name: "mark_task_done",
+    description:
+      "Mark a task as done by its ID. Use this when Marcel says he completed something or asks to check it off.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        task_id: {
+          type: "string",
+          description: "The UUID of the task to mark done",
+        },
+        task_title: {
+          type: "string",
+          description: "The title of the task, for confirmation",
+        },
+      },
+      required: ["task_id"],
+    },
+  },
+  {
+    name: "update_task",
+    description:
+      "Update fields on an existing task — priority, due_date, category, or status.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        task_id: {
+          type: "string",
+          description: "The UUID of the task to update",
+        },
+        priority: {
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          description: "New priority level",
+        },
+        due_date: {
+          type: "string",
+          description: "New due date in ISO format (YYYY-MM-DD), or null to clear",
+        },
+        category: {
+          type: "string",
+          enum: ["work", "home", "family", "creative"],
+          description: "New category",
+        },
+        status: {
+          type: "string",
+          enum: ["open", "in_progress", "waiting", "done", "archived"],
+          description: "New status",
+        },
+      },
+      required: ["task_id"],
+    },
+  },
+  {
+    name: "create_task",
+    description:
+      "Create a new task. Use when Marcel mentions something he needs to do or asks to add a task.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        title: {
+          type: "string",
+          description: "Concise task title in imperative form",
+        },
+        category: {
+          type: "string",
+          enum: ["work", "home", "family", "creative"],
+          description: "Life area category",
+        },
+        priority: {
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          description: "Priority level (defaults to medium)",
+        },
+        due_date: {
+          type: "string",
+          description: "Due date in ISO format (YYYY-MM-DD), if applicable",
+        },
+      },
+      required: ["title", "category"],
+    },
+  },
+  {
+    name: "get_tasks_by_category",
+    description:
+      "Retrieve all open/active tasks in a specific category. Use to answer questions about what's going on in a life area.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        category: {
+          type: "string",
+          enum: ["work", "home", "family", "creative"],
+          description: "The category to filter by",
+        },
+      },
+      required: ["category"],
+    },
+  },
+];
+
+interface TaskRow {
+  id: string;
+  title: string;
+  description: string | null;
+  category: string;
+  priority: string;
+  status: string;
+  source: string;
+  due_date: string | null;
+  waiting_on: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+interface CalendarRow {
+  id: string;
+  title: string;
+  start_time: string;
+  end_time: string;
+  calendar_name: string | null;
+  category: string;
+}
+
+function executeToolCall(
+  toolName: string,
+  toolInput: Record<string, unknown>
+): string {
+  const now = new Date().toISOString();
+
+  switch (toolName) {
+    case "mark_task_done": {
+      const taskId = toolInput.task_id as string;
+      const existing = db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as TaskRow | undefined;
+      if (!existing) return JSON.stringify({ error: "Task not found" });
+
+      db.prepare(
+        "UPDATE tasks SET status = 'done', completed_at = ?, updated_at = ? WHERE id = ?"
+      ).run(now, now, taskId);
+
+      console.log(`Chat agent: marked task done — "${existing.title}"`);
+      return JSON.stringify({
+        success: true,
+        task_id: taskId,
+        title: existing.title,
+      });
+    }
+
+    case "update_task": {
+      const taskId = toolInput.task_id as string;
+      const existing = db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as TaskRow | undefined;
+      if (!existing) return JSON.stringify({ error: "Task not found" });
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+
+      for (const field of ["priority", "due_date", "category", "status"]) {
+        if (field in toolInput) {
+          fields.push(`${field} = ?`);
+          values.push(toolInput[field]);
+        }
+      }
+
+      if (
+        toolInput.status === "done" &&
+        existing.status !== "done"
+      ) {
+        fields.push("completed_at = ?");
+        values.push(now);
+      }
+
+      fields.push("updated_at = ?");
+      values.push(now);
+      values.push(taskId);
+
+      db.prepare(
+        `UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`
+      ).run(...values);
+
+      const updated = db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId);
+      console.log(`Chat agent: updated task — "${existing.title}"`);
+      return JSON.stringify(updated);
+    }
+
+    case "create_task": {
+      const id = crypto.randomUUID();
+      db.prepare(
+        `INSERT INTO tasks (id, title, category, priority, due_date, status, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'open', 'agent', ?, ?)`
+      ).run(
+        id,
+        toolInput.title as string,
+        toolInput.category as string,
+        (toolInput.priority as string) || "medium",
+        (toolInput.due_date as string) || null,
+        now,
+        now
+      );
+
+      const created = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+      console.log(
+        `Chat agent: created task — "${toolInput.title}" [${toolInput.category}]`
+      );
+      return JSON.stringify(created);
+    }
+
+    case "get_tasks_by_category": {
+      const category = toolInput.category as string;
+      const tasks = db
+        .prepare(
+          "SELECT * FROM tasks WHERE category = ? AND status NOT IN ('done', 'archived') ORDER BY priority, created_at"
+        )
+        .all(category);
+      return JSON.stringify(tasks);
+    }
+
+    default:
+      return JSON.stringify({ error: `Unknown tool: ${toolName}` });
+  }
+}
+
+function buildContext(): string {
+  const today = new Date().toISOString().split("T")[0];
+  const now = new Date().toISOString();
+
+  // Open tasks summary
+  const openTasks = db
+    .prepare(
+      "SELECT id, title, category, priority, status, due_date, waiting_on, created_at FROM tasks WHERE status NOT IN ('done', 'archived') ORDER BY priority, created_at"
+    )
+    .all() as TaskRow[];
+
+  // Overdue count
+  const overdueCount = openTasks.filter(
+    (t) => t.due_date && t.due_date < now
+  ).length;
+
+  // Today's calendar
+  const todayStart = `${today}T00:00:00`;
+  const todayEnd = `${today}T23:59:59`;
+  const calendarEvents = db
+    .prepare(
+      "SELECT title, start_time, end_time, calendar_name, category FROM calendar_events WHERE start_time >= ? AND start_time <= ? ORDER BY start_time"
+    )
+    .all(todayStart, todayEnd) as CalendarRow[];
+
+  let context = `\n--- CURRENT CONTEXT ---\nToday: ${today}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue)\n`;
+
+  if (openTasks.length > 0) {
+    context += "\nOpen tasks:\n";
+    for (const t of openTasks) {
+      const ageDays = Math.floor(
+        (Date.now() - new Date(t.created_at).getTime()) / (1000 * 60 * 60 * 24)
+      );
+      const dueStr = t.due_date ? ` | due ${t.due_date}` : "";
+      const waitStr = t.waiting_on ? ` | waiting on ${t.waiting_on}` : "";
+      context += `- [${t.id}] "${t.title}" (${t.category}/${t.priority}/${t.status}, ${ageDays}d old${dueStr}${waitStr})\n`;
+    }
+  }
+
+  if (calendarEvents.length > 0) {
+    context += "\nToday's calendar:\n";
+    for (const e of calendarEvents) {
+      const start = e.start_time.split("T")[1]?.slice(0, 5) || e.start_time;
+      const end = e.end_time.split("T")[1]?.slice(0, 5) || e.end_time;
+      context += `- ${start}–${end}: ${e.title} (${e.calendar_name || e.category})\n`;
+    }
+  } else {
+    context += "\nNo calendar events today.\n";
+  }
+
+  context += "--- END CONTEXT ---";
+  return context;
+}
+
+export async function handleChatMessage(userMessage: string): Promise<string> {
+  const anthropic = getClient();
+  const now = new Date().toISOString();
+  const today = new Date().toISOString().split("T")[0];
+
+  // Store user message
+  const userMsgId = crypto.randomUUID();
+  db.prepare(
+    "INSERT INTO chat_messages (id, role, content, created_at) VALUES (?, 'user', ?, ?)"
+  ).run(userMsgId, userMessage, now);
+
+  // Load last 20 messages as conversation history
+  const history = db
+    .prepare(
+      "SELECT role, content FROM chat_messages WHERE id != ? ORDER BY created_at DESC LIMIT 20"
+    )
+    .all(userMsgId) as Array<{ role: string; content: string }>;
+
+  // Reverse to chronological order
+  history.reverse();
+
+  // Build messages array with history
+  const messages: MessageParam[] = history.map((m) => ({
+    role: m.role as "user" | "assistant",
+    content: m.content,
+  }));
+
+  // Add current user message with context
+  const context = buildContext();
+  messages.push({
+    role: "user",
+    content: `${userMessage}\n${context}`,
+  });
+
+  const systemPrompt =
+    CHAT_SYSTEM_PROMPT +
+    `\n\nToday's date is ${today}.`;
+
+  // Initial Claude call
+  let response = await anthropic.messages.create({
+    model: "claude-sonnet-4-20250514",
+    max_tokens: 1024,
+    system: systemPrompt,
+    tools: CHAT_TOOLS,
+    messages,
+  });
+
+  // Tool use loop
+  while (response.stop_reason === "tool_use") {
+    const assistantContent = response.content;
+
+    // Execute each tool call
+    const toolResults: ToolResultBlockParam[] = [];
+    for (const block of assistantContent) {
+      if (block.type === "tool_use") {
+        const result = executeToolCall(
+          block.name,
+          block.input as Record<string, unknown>
+        );
+        toolResults.push({
+          type: "tool_result",
+          tool_use_id: block.id,
+          content: result,
+        });
+      }
+    }
+
+    // Send tool results back to Claude
+    messages.push({ role: "assistant", content: assistantContent as ContentBlockParam[] });
+    messages.push({ role: "user", content: toolResults });
+
+    response = await anthropic.messages.create({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 1024,
+      system: systemPrompt,
+      tools: CHAT_TOOLS,
+      messages,
+    });
+  }
+
+  // Extract final text response
+  const finalText = response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("\n");
+
+  // Store assistant response
+  const assistantMsgId = crypto.randomUUID();
+  const responseTime = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO chat_messages (id, role, content, created_at) VALUES (?, 'assistant', ?, ?)"
+  ).run(assistantMsgId, finalText, responseTime);
+
+  console.log(`Chat agent: responded to "${userMessage.slice(0, 50)}..."`);
+  return finalText;
 }

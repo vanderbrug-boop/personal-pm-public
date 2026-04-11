@@ -7,6 +7,13 @@ interface ChatMessageProps {
 
 export function ChatMessage({ message }: ChatMessageProps) {
   const isUser = message.role === "user";
+  const isAction =
+    !isUser &&
+    (message.content.startsWith("Done") ||
+      message.content.startsWith("Got it") ||
+      message.content.startsWith("Created") ||
+      message.content.startsWith("Updated") ||
+      message.content.startsWith("Completed"));
 
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
@@ -15,9 +22,11 @@ export function ChatMessage({ message }: ChatMessageProps) {
         style={{
           fontSize: 14,
           lineHeight: 1.45,
-          backgroundColor: isUser
-            ? "var(--chat-user-bg)"
-            : "var(--chat-assistant-bg)",
+          backgroundColor: isAction
+            ? "var(--on-track-bg)"
+            : isUser
+              ? "var(--chat-user-bg)"
+              : "var(--chat-assistant-bg)",
           color: "var(--text-primary)",
           borderRadius: isUser ? "12px 12px 4px 12px" : "12px 12px 12px 4px",
         }}

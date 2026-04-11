@@ -23,15 +23,23 @@ calendar.get("/today", (c) => {
       new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString()
     );
 
-  // Deduplicate by google_event_id
+  // Deduplicate by google_event_id or ms_event_id
   const seen = new Set<string>();
   const unique = [];
-  for (const event of events as Array<{ google_event_id: string }>) {
-    if (!seen.has(event.google_event_id)) {
-      seen.add(event.google_event_id);
+  for (const event of events as Array<{ google_event_id: string | null; ms_event_id: string | null; provider: string }>) {
+    const key = event.provider === "microsoft"
+      ? `ms:${event.ms_event_id}`
+      : `g:${event.google_event_id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
       unique.push(event);
     }
   }
+
+  // Sort by start_time
+  unique.sort((a: any, b: any) =>
+    new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+  );
 
   return c.json(unique);
 });

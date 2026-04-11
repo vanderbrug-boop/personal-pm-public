@@ -99,6 +99,20 @@ export const api = {
     return request<ApiCalendarEvent[]>("/api/calendar/today");
   },
 
+  // Chat
+  sendMessage(message: string) {
+    return request<{ response: string }>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+  },
+
+  getChatHistory() {
+    return request<
+      Array<{ id: string; role: string; content: string; created_at: string }>
+    >("/api/chat/history");
+  },
+
   // Health
   health() {
     return request<{ status: string; timestamp: string }>("/api/health");
