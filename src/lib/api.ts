@@ -1,0 +1,106 @@
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options?.headers,
+    },
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`API error ${res.status}: ${body}`);
+  }
+
+  return res.json();
+}
+
+// Task types from the API (snake_case from SQLite)
+export interface ApiTask {
+  id: string;
+  title: string;
+  description: string | null;
+  category: string;
+  priority: string;
+  status: string;
+  source: string;
+  source_url: string | null;
+  due_date: string | null;
+  waiting_on: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  notes: string | null;
+}
+
+export interface ApiCalendarEvent {
+  id: string;
+  google_event_id: string;
+  title: string;
+  start_time: string;
+  end_time: string;
+  calendar_name: string | null;
+  calendar_id: string | null;
+  category: string;
+  synced_at: string;
+}
+
+export interface ApiStatusCounts {
+  overdue: number;
+  dueSoon: number;
+  onTrack: number;
+}
+
+// Tasks
+export const api = {
+  getTasks(params?: { category?: string; status?: string; priority?: string }) {
+    const query = new URLSearchParams();
+    if (params?.category) query.set("category", params.category);
+    if (params?.status) query.set("status", params.status);
+    if (params?.priority) query.set("priority", params.priority);
+    const qs = query.toString();
+    return request<ApiTask[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
+  },
+
+  getTaskSummary() {
+    return request<ApiStatusCounts>("/api/tasks/summary");
+  },
+
+  createTask(task: {
+    title: string;
+    category?: string;
+    priority?: string;
+    due_date?: string;
+    notes?: string;
+  }) {
+    return request<ApiTask>("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({ ...task, source: "manual" }),
+    });
+  },
+
+  updateTask(id: string, updates: Partial<ApiTask>) {
+    return request<ApiTask>(`/api/tasks/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates),
+    });
+  },
+
+  deleteTask(id: string) {
+    return request<{ success: boolean }>(`/api/tasks/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  // Calendar
+  getCalendarToday() {
+    return request<ApiCalendarEvent[]>("/api/calendar/today");
+  },
+
+  // Health
+  health() {
+    return request<{ status: string; timestamp: string }>("/api/health");
+  },
+};

@@ -1,26 +1,122 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+  --bg-primary: #ffffff;
+  --bg-secondary: #f9fafb;
+  --bg-tertiary: #f3f4f6;
+  --text-primary: #111827;
+  --text-secondary: #6b7280;
+  --text-tertiary: #9ca3af;
+  --border-color: #e5e7eb;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  /* Life area colors */
+  --work-bg: #e6f1fb;
+  --work-border: #185fa5;
+  --work-text: #0c447c;
+  --work-badge: #85b7eb;
+
+  --home-bg: #faeeda;
+  --home-border: #854f0b;
+  --home-text: #633806;
+  --home-badge: #ef9f27;
+
+  --family-bg: #eeedfe;
+  --family-border: #534ab7;
+  --family-text: #3c3489;
+  --family-badge: #afa9ec;
+
+  --creative-bg: #e1f5ee;
+  --creative-border: #0f6e56;
+  --creative-text: #085041;
+  --creative-badge: #5dcaa5;
+
+  /* Priority colors */
+  --overdue-bg: #fcebeb;
+  --overdue-text: #a32d2d;
+  --due-soon-bg: #faeeda;
+  --due-soon-text: #854f0b;
+  --on-track-bg: #e1f5ee;
+  --on-track-text: #0f6e56;
+
+  /* Chat */
+  --chat-user-bg: #e6f1fb;
+  --chat-assistant-bg: #f3f4f6;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --bg-primary: #0f0f0f;
+    --bg-secondary: #1a1a1a;
+    --bg-tertiary: #252525;
+    --text-primary: #f3f4f6;
+    --text-secondary: #9ca3af;
+    --text-tertiary: #6b7280;
+    --border-color: #2d2d2d;
+
+    --work-bg: #1a2a3d;
+    --work-border: #3b82c6;
+    --work-text: #a3cdf0;
+    --work-badge: #2563a0;
+
+    --home-bg: #2d2315;
+    --home-border: #c47a1a;
+    --home-text: #f0c878;
+    --home-badge: #8a5510;
+
+    --family-bg: #252240;
+    --family-border: #7c74d4;
+    --family-text: #c8c4f0;
+    --family-badge: #4a4499;
+
+    --creative-bg: #152e25;
+    --creative-border: #34a87a;
+    --creative-text: #8ee0bb;
+    --creative-badge: #1a7a55;
+
+    --overdue-bg: #3d1a1a;
+    --overdue-text: #f0a0a0;
+    --due-soon-bg: #2d2315;
+    --due-soon-text: #f0c878;
+    --on-track-bg: #152e25;
+    --on-track-text: #8ee0bb;
+
+    --chat-user-bg: #1a2a3d;
+    --chat-assistant-bg: #252525;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Utility for 0.5px borders */
+.border-thin {
+  border-width: 0.5px;
+  border-style: solid;
+  border-color: var(--border-color);
+}
+
+/* Standalone PWA adjustments */
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* Hide scrollbar on chat but keep scrollable */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
 }

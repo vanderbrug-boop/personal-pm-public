@@ -1,0 +1,29 @@
+{
+  "name": "personal-pm-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL && tsx watch --env-file=.env src/index.ts",
+    "build": "tsc",
+    "start": "node --env-file=.env dist/index.js",
+    "db:reset": "unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL && tsx --env-file=.env src/db-reset.ts",
+    "db:seed": "unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL && tsx --env-file=.env src/db-seed.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
+    "@hono/node-server": "^1.13.0",
+    "@slack/web-api": "^7.15.0",
+    "better-sqlite3": "^11.7.0",
+    "googleapis": "^144.0.0",
+    "hono": "^4.6.0",
+    "node-cron": "^3.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.0.0",
+    "@types/node-cron": "^3.0.11",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

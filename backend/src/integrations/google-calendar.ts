@@ -1,0 +1,271 @@
+import { google } from "googleapis";
+import db from "../db.js";
+
+const SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"];
+
+function getOAuth2Client() {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const redirectUri =
+    process.env.GOOGLE_REDIRECT_URI ||
+    "http://localhost:3001/auth/google/callback";
+
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set in .env"
+    );
+  }
+
+  return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+}
+
+export function getAuthUrl(): string {
+  const oauth2Client = getOAuth2Client();
+  return oauth2Client.generateAuthUrl({
+    access_type: "offline",
+    scope: SCOPES,
+    prompt: "consent",
+  });
+}
+
+export async function handleCallback(code: string): Promise<void> {
+  const oauth2Client = getOAuth2Client();
+  const { tokens } = await oauth2Client.getToken(code);
+
+  const now = new Date().toISOString();
+  const existing = db
+    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'google'")
+    .get() as { id: string } | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, scope = ?, updated_at = ? WHERE provider = 'google'`
+    ).run(
+      tokens.access_token,
+      tokens.refresh_token || null,
+      tokens.expiry_date
+        ? new Date(tokens.expiry_date).toISOString()
+        : null,
+      tokens.scope || SCOPES.join(" "),
+      now
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO oauth_tokens (id, provider, access_token, refresh_token, expires_at, scope, created_at, updated_at) VALUES (?, 'google', ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      tokens.access_token,
+      tokens.refresh_token || null,
+      tokens.expiry_date
+        ? new Date(tokens.expiry_date).toISOString()
+        : null,
+      tokens.scope || SCOPES.join(" "),
+      now,
+      now
+    );
+  }
+
+  console.log("Google OAuth tokens stored successfully");
+}
+
+function getAuthenticatedClient() {
+  const tokenRow = db
+    .prepare("SELECT * FROM oauth_tokens WHERE provider = 'google'")
+    .get() as
+    | {
+        access_token: string;
+        refresh_token: string | null;
+        expires_at: string | null;
+      }
+    | undefined;
+
+  if (!tokenRow) {
+    throw new Error("Google not connected — visit /auth/google to authorize");
+  }
+
+  const oauth2Client = getOAuth2Client();
+  oauth2Client.setCredentials({
+    access_token: tokenRow.access_token,
+    refresh_token: tokenRow.refresh_token || undefined,
+    expiry_date: tokenRow.expires_at
+      ? new Date(tokenRow.expires_at).getTime()
+      : undefined,
+  });
+
+  // Auto-refresh handler: update stored tokens when refreshed
+  oauth2Client.on("tokens", (tokens) => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE oauth_tokens SET access_token = ?, expires_at = ?, updated_at = ? WHERE provider = 'google'`
+    ).run(
+      tokens.access_token,
+      tokens.expiry_date
+        ? new Date(tokens.expiry_date).toISOString()
+        : null,
+      now
+    );
+    console.log("Google access token auto-refreshed");
+  });
+
+  return oauth2Client;
+}
+
+function categorizeEvent(
+  title: string,
+  calendarName: string
+): "work" | "home" | "family" | "creative" {
+  const calLower = calendarName.toLowerCase();
+  const titleLower = title.toLowerCase();
+
+  // Work calendars
+  if (calLower.includes("acurastem") || calLower.includes("work")) {
+    return "work";
+  }
+
+  // Family calendars
+  if (
+    calLower.includes("family") ||
+    calLower.includes("kids") ||
+    calLower.includes("charlotte")
+  ) {
+    return "family";
+  }
+
+  // Family keywords in title
+  if (
+    titleLower.includes("gymnastics") ||
+    titleLower.includes("school") ||
+    titleLower.includes("pickup") ||
+    titleLower.includes("pick-up") ||
+    titleLower.includes("drop-off") ||
+    titleLower.includes("dropoff") ||
+    titleLower.includes("charlotte") ||
+    titleLower.includes("belinda")
+  ) {
+    return "family";
+  }
+
+  // Creative keywords
+  if (
+    titleLower.includes("animated") ||
+    titleLower.includes("series") ||
+    titleLower.includes("storyboard") ||
+    titleLower.includes("creative")
+  ) {
+    return "creative";
+  }
+
+  // Default
+  return "home";
+}
+
+export async function syncCalendar(): Promise<{
+  synced: number;
+  calendars: number;
+}> {
+  const oauth2Client = getAuthenticatedClient();
+  const calendarApi = google.calendar({ version: "v3", auth: oauth2Client });
+
+  // Get all calendars the user has access to
+  const calendarList = await calendarApi.calendarList.list();
+  const calendars = calendarList.data.items || [];
+
+  const now = new Date();
+  const startOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+  const endOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1
+  );
+
+  let totalSynced = 0;
+
+  const upsertStmt = db.prepare(`
+    INSERT INTO calendar_events (id, google_event_id, title, start_time, end_time, calendar_name, calendar_id, category, synced_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(google_event_id) DO UPDATE SET
+      title = excluded.title,
+      start_time = excluded.start_time,
+      end_time = excluded.end_time,
+      calendar_name = excluded.calendar_name,
+      category = excluded.category,
+      synced_at = excluded.synced_at
+  `);
+
+  for (const cal of calendars) {
+    if (!cal.id) continue;
+
+    try {
+      const events = await calendarApi.events.list({
+        calendarId: cal.id,
+        timeMin: startOfDay.toISOString(),
+        timeMax: endOfDay.toISOString(),
+        singleEvents: true,
+        orderBy: "startTime",
+      });
+
+      for (const event of events.data.items || []) {
+        if (!event.id || !event.summary) continue;
+
+        const isAllDay = !event.start?.dateTime;
+        let startTimeStr: string;
+        let endTimeStr: string;
+
+        if (isAllDay) {
+          // All-day events: store as local midnight boundaries
+          // e.g. "2026-04-11" → store as start of that day in local time
+          startTimeStr = new Date(
+            startOfDay.getFullYear(),
+            startOfDay.getMonth(),
+            startOfDay.getDate(),
+            0, 0, 0
+          ).toISOString();
+          endTimeStr = new Date(
+            startOfDay.getFullYear(),
+            startOfDay.getMonth(),
+            startOfDay.getDate(),
+            23, 59, 59
+          ).toISOString();
+        } else {
+          startTimeStr = new Date(event.start!.dateTime!).toISOString();
+          endTimeStr = new Date(event.end?.dateTime || event.start!.dateTime!).toISOString();
+        }
+
+        const calendarName = cal.summary || "Unknown";
+        const category = categorizeEvent(event.summary, calendarName);
+
+        upsertStmt.run(
+          crypto.randomUUID(),
+          event.id,
+          isAllDay ? `[All day] ${event.summary}` : event.summary,
+          startTimeStr,
+          endTimeStr,
+          calendarName,
+          cal.id,
+          category,
+          new Date().toISOString()
+        );
+
+        totalSynced++;
+      }
+    } catch (err) {
+      console.error(`Failed to sync calendar "${cal.summary}":`, err);
+    }
+  }
+
+  console.log(
+    `Calendar sync complete: ${totalSynced} events from ${calendars.length} calendars`
+  );
+  return { synced: totalSynced, calendars: calendars.length };
+}
+
+export function isGoogleConnected(): boolean {
+  const tokenRow = db
+    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'google'")
+    .get();
+  return !!tokenRow;
+}
