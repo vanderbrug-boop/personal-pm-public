@@ -12,6 +12,10 @@ import {
   syncWorkCalendar,
   scanEmails,
 } from "./integrations/microsoft-graph.js";
+import {
+  isOneNoteConnected,
+  scanOneNoteForTasks,
+} from "./integrations/onenote.js";
 
 export function startCronJobs() {
   // Sync Google Calendar every 15 minutes
@@ -68,7 +72,21 @@ export function startCronJobs() {
     }
   });
 
+  // Scan OneNote every 30 minutes
+  cron.schedule("*/30 * * * *", async () => {
+    if (!isOneNoteConnected()) return;
+
+    try {
+      const result = await scanOneNoteForTasks();
+      console.log(
+        `[cron] OneNote scan: ${result.pagesScanned} pages, ${result.tasksCreated} new tasks`
+      );
+    } catch (err) {
+      console.error("[cron] OneNote scan failed:", err);
+    }
+  });
+
   console.log(
-    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m)"
   );
 }

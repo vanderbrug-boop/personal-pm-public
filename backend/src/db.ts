@@ -123,6 +123,51 @@ export function initDb() {
     console.log("Migration: added tenant_id column to oauth_tokens");
   }
 
+  // Migration: add 'onenote' to tasks.source CHECK constraint
+  // SQLite can't alter CHECK constraints, so we recreate the table
+  const tasksSql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE name = 'tasks'")
+    .get() as { sql: string } | undefined;
+  if (tasksSql && !tasksSql.sql.includes("'onenote'")) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE tasks_new (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT,
+        category TEXT NOT NULL CHECK (category IN ('work', 'home', 'family', 'creative')),
+        priority TEXT DEFAULT 'medium' CHECK (priority IN ('critical', 'high', 'medium', 'low')),
+        status TEXT DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'waiting', 'done', 'archived')),
+        source TEXT NOT NULL CHECK (source IN ('slack', 'email', 'teams', 'calendar', 'manual', 'agent', 'onenote')),
+        source_url TEXT,
+        due_date TEXT,
+        waiting_on TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        completed_at TEXT,
+        notes TEXT
+      );
+      INSERT INTO tasks_new SELECT * FROM tasks;
+      DROP TABLE tasks;
+      ALTER TABLE tasks_new RENAME TO tasks;
+      COMMIT;
+    `);
+    console.log("Migration: added 'onenote' to tasks.source CHECK constraint");
+  }
+
+  // Create onenote_sync_log table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS onenote_sync_log (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL,
+      page_title TEXT,
+      last_modified TEXT NOT NULL,
+      tasks_created INTEGER DEFAULT 0,
+      synced_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_onenote_page_id ON onenote_sync_log(page_id);
+  `);
+
   console.log("Database initialized");
 }
 

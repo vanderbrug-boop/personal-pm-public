@@ -1,0 +1,478 @@
+import db from "../db.js";
+import { extractTasks } from "../agent.js";
+
+const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
+const PROVIDER = "microsoft_personal";
+
+function getConfig() {
+  const clientId = process.env.ONENOTE_CLIENT_ID;
+  const clientSecret = process.env.ONENOTE_CLIENT_SECRET;
+  const redirectUri =
+    process.env.ONENOTE_REDIRECT_URI ||
+    "http://localhost:3001/auth/onenote/callback";
+  const notebookName = process.env.ONENOTE_NOTEBOOK_NAME || "GTD";
+
+  if (!clientId || !clientSecret) {
+    throw new Error("ONENOTE_CLIENT_ID and ONENOTE_CLIENT_SECRET must be set");
+  }
+
+  return { clientId, clientSecret, redirectUri, notebookName };
+}
+
+export function isOneNoteConnected(): boolean {
+  const row = db
+    .prepare(`SELECT id FROM oauth_tokens WHERE provider = '${PROVIDER}'`)
+    .get();
+  return !!row;
+}
+
+export function getOneNoteAuthUrl(): string {
+  const { clientId, redirectUri } = getConfig();
+  const scopes = "Notes.Read User.Read offline_access";
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: "code",
+    redirect_uri: redirectUri,
+    scope: scopes,
+    response_mode: "query",
+  });
+
+  return `https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?${params}`;
+}
+
+export async function handleOneNoteCallback(code: string): Promise<void> {
+  const { clientId, clientSecret, redirectUri } = getConfig();
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    redirect_uri: redirectUri,
+    grant_type: "authorization_code",
+    scope: "Notes.Read User.Read offline_access",
+  });
+
+  const res = await fetch(
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`OneNote token exchange failed: ${err}`);
+  }
+
+  const tokens = await res.json();
+  const now = new Date().toISOString();
+  const expiresAt = tokens.expires_in
+    ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    : null;
+
+  const existing = db
+    .prepare(`SELECT id FROM oauth_tokens WHERE provider = '${PROVIDER}'`)
+    .get() as { id: string } | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, scope = ?, tenant_id = ?, updated_at = ? WHERE provider = '${PROVIDER}'`
+    ).run(
+      tokens.access_token,
+      tokens.refresh_token || null,
+      expiresAt,
+      tokens.scope || null,
+      "consumers",
+      now
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO oauth_tokens (id, provider, access_token, refresh_token, expires_at, scope, tenant_id, created_at, updated_at)
+       VALUES (?, '${PROVIDER}', ?, ?, ?, ?, 'consumers', ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      tokens.access_token,
+      tokens.refresh_token || null,
+      expiresAt,
+      tokens.scope || null,
+      now,
+      now
+    );
+  }
+
+  console.log("OneNote OAuth tokens stored successfully");
+}
+
+// ---- Token Management ----
+
+async function getAccessToken(): Promise<string> {
+  const tokenRow = db
+    .prepare(`SELECT * FROM oauth_tokens WHERE provider = '${PROVIDER}'`)
+    .get() as
+    | {
+        access_token: string;
+        refresh_token: string | null;
+        expires_at: string | null;
+      }
+    | undefined;
+
+  if (!tokenRow) {
+    throw new Error("OneNote not connected — visit /auth/onenote to authorize");
+  }
+
+  // Check if token is expired (with 5 min buffer)
+  if (tokenRow.expires_at) {
+    const expiresAt = new Date(tokenRow.expires_at).getTime();
+    const now = Date.now();
+    if (now > expiresAt - 5 * 60 * 1000) {
+      return refreshAccessToken(tokenRow.refresh_token);
+    }
+  }
+
+  return tokenRow.access_token;
+}
+
+async function refreshAccessToken(
+  refreshToken: string | null
+): Promise<string> {
+  if (!refreshToken) {
+    throw new Error("No OneNote refresh token — re-authorize at /auth/onenote");
+  }
+
+  const { clientId, clientSecret } = getConfig();
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+    scope: "Notes.Read User.Read offline_access",
+  });
+
+  const res = await fetch(
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`OneNote token refresh failed: ${err}`);
+  }
+
+  const tokens = await res.json();
+  const now = new Date().toISOString();
+  const expiresAt = tokens.expires_in
+    ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    : null;
+
+  db.prepare(
+    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ? WHERE provider = '${PROVIDER}'`
+  ).run(tokens.access_token, tokens.refresh_token || null, expiresAt, now);
+
+  console.log("OneNote access token refreshed");
+  return tokens.access_token;
+}
+
+// ---- Graph API Helpers ----
+
+async function graphGet(path: string): Promise<any> {
+  const token = await getAccessToken();
+  const res = await fetch(`${GRAPH_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`OneNote Graph API error (${res.status}): ${err}`);
+  }
+
+  return res.json();
+}
+
+async function graphGetHtml(path: string): Promise<string> {
+  const token = await getAccessToken();
+  const res = await fetch(`${GRAPH_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`OneNote Graph API error (${res.status}): ${err}`);
+  }
+
+  return res.text();
+}
+
+// ---- OneNote API ----
+
+interface Notebook {
+  id: string;
+  displayName: string;
+}
+
+interface Section {
+  id: string;
+  displayName: string;
+}
+
+interface Page {
+  id: string;
+  title: string;
+  lastModifiedDateTime: string;
+}
+
+async function listNotebooks(): Promise<Notebook[]> {
+  const data = await graphGet("/me/onenote/notebooks?$select=id,displayName");
+  return data.value || [];
+}
+
+async function getNotebookSections(notebookId: string): Promise<Section[]> {
+  const data = await graphGet(
+    `/me/onenote/notebooks/${notebookId}/sections?$select=id,displayName`
+  );
+  return data.value || [];
+}
+
+async function getSectionPages(sectionId: string): Promise<Page[]> {
+  const data = await graphGet(
+    `/me/onenote/sections/${sectionId}/pages?$select=id,title,lastModifiedDateTime&$orderby=lastModifiedDateTime desc&$top=50`
+  );
+  return data.value || [];
+}
+
+async function getPageContent(pageId: string): Promise<string> {
+  return graphGetHtml(`/me/onenote/pages/${pageId}/content`);
+}
+
+// ---- HTML Processing ----
+
+function stripHtmlToText(html: string): string {
+  // Extract to-do items specifically (OneNote checkboxes)
+  const todoItems: string[] = [];
+  const todoRegex = /data-tag="to-do"[^>]*>([^<]*(?:<(?!\/)[^>]*>[^<]*)*)/gi;
+  const completedRegex =
+    /data-tag="to-do:completed"[^>]*>([^<]*(?:<(?!\/)[^>]*>[^<]*)*)/gi;
+
+  let match;
+  while ((match = todoRegex.exec(html)) !== null) {
+    const text = match[1].replace(/<[^>]*>/g, "").trim();
+    if (text) todoItems.push(`[ ] ${text}`);
+  }
+  while ((match = completedRegex.exec(html)) !== null) {
+    const text = match[1].replace(/<[^>]*>/g, "").trim();
+    if (text) todoItems.push(`[x] ${text}`);
+  }
+
+  // General text extraction
+  const text = html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/div>/gi, "\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (todoItems.length > 0) {
+    return `TO-DO ITEMS:\n${todoItems.join("\n")}\n\nFULL PAGE TEXT:\n${text}`;
+  }
+
+  return text;
+}
+
+// ---- Scanning ----
+
+function hasPageBeenScanned(pageId: string, lastModified: string): boolean {
+  const row = db
+    .prepare(
+      "SELECT id FROM onenote_sync_log WHERE page_id = ? AND last_modified >= ?"
+    )
+    .get(pageId, lastModified);
+  return !!row;
+}
+
+function taskExistsForUrl(sourceUrl: string): boolean {
+  const row = db
+    .prepare("SELECT id FROM tasks WHERE source_url = ?")
+    .get(sourceUrl);
+  return !!row;
+}
+
+export async function scanOneNoteForTasks(): Promise<{
+  pagesScanned: number;
+  tasksCreated: number;
+}> {
+  const { notebookName } = getConfig();
+
+  // Find the target notebook
+  const notebooks = await listNotebooks();
+  const targetNotebook = notebooks.find(
+    (n) => n.displayName.toLowerCase() === notebookName.toLowerCase()
+  );
+
+  if (!targetNotebook) {
+    console.log(
+      `OneNote scan: notebook "${notebookName}" not found. Available: ${notebooks.map((n) => n.displayName).join(", ")}`
+    );
+    return { pagesScanned: 0, tasksCreated: 0 };
+  }
+
+  // Get all sections
+  const sections = await getNotebookSections(targetNotebook.id);
+  let totalPagesScanned = 0;
+  let totalTasksCreated = 0;
+
+  for (const section of sections) {
+    const pages = await getSectionPages(section.id);
+
+    for (const page of pages) {
+      // Skip pages that haven't changed since last scan
+      if (hasPageBeenScanned(page.id, page.lastModifiedDateTime)) {
+        continue;
+      }
+
+      try {
+        const html = await getPageContent(page.id);
+        const text = stripHtmlToText(html);
+
+        // Skip very short pages (likely empty or just titles)
+        if (text.length < 20) {
+          // Still log it so we don't re-scan
+          db.prepare(
+            `INSERT INTO onenote_sync_log (id, page_id, page_title, last_modified, tasks_created)
+             VALUES (?, ?, ?, ?, 0)`
+          ).run(
+            crypto.randomUUID(),
+            page.id,
+            page.title,
+            page.lastModifiedDateTime
+          );
+          continue;
+        }
+
+        const batchText = `[OneNote page: "${page.title}" in section "${section.displayName}"]\n${text}`;
+
+        let tasksCreated = 0;
+
+        if (process.env.ANTHROPIC_API_KEY) {
+          try {
+            const extracted = await extractTasks(batchText, "onenote");
+
+            for (const task of extracted) {
+              const sourceUrl = `onenote://${page.id}`;
+
+              if (taskExistsForUrl(sourceUrl)) continue;
+
+              const now = new Date().toISOString();
+              const status = task.waiting_on ? "waiting" : "open";
+
+              db.prepare(
+                `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 'onenote', ?, ?, ?, ?, ?)`
+              ).run(
+                crypto.randomUUID(),
+                task.title,
+                task.description || null,
+                task.category,
+                task.priority,
+                status,
+                sourceUrl,
+                task.due_date || null,
+                task.waiting_on || null,
+                now,
+                now
+              );
+              tasksCreated++;
+            }
+          } catch (err) {
+            console.error(
+              `Claude extraction failed for OneNote page "${page.title}":`,
+              err
+            );
+          }
+        }
+
+        // Log the scan
+        db.prepare(
+          `INSERT INTO onenote_sync_log (id, page_id, page_title, last_modified, tasks_created)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(
+          crypto.randomUUID(),
+          page.id,
+          page.title,
+          page.lastModifiedDateTime,
+          tasksCreated
+        );
+
+        totalPagesScanned++;
+        totalTasksCreated += tasksCreated;
+
+        // Small delay between pages to avoid rate limiting
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      } catch (err) {
+        console.error(
+          `Failed to scan OneNote page "${page.title}":`,
+          err
+        );
+      }
+    }
+  }
+
+  console.log(
+    `OneNote scan: ${totalPagesScanned} pages from "${notebookName}", ${totalTasksCreated} new tasks`
+  );
+  return { pagesScanned: totalPagesScanned, tasksCreated: totalTasksCreated };
+}
+
+// ---- Status ----
+
+export function getOneNoteSyncStatus(): {
+  connected: boolean;
+  notebookName: string;
+  lastSync: string | null;
+  recentScans: Array<{
+    page_title: string;
+    tasks_created: number;
+    synced_at: string;
+  }>;
+} {
+  const connected = isOneNoteConnected();
+  const notebookName = process.env.ONENOTE_NOTEBOOK_NAME || "GTD";
+
+  const lastSync = db
+    .prepare(
+      "SELECT synced_at FROM onenote_sync_log ORDER BY synced_at DESC LIMIT 1"
+    )
+    .get() as { synced_at: string } | undefined;
+
+  const recentScans = db
+    .prepare(
+      `SELECT page_title, tasks_created, synced_at
+       FROM onenote_sync_log ORDER BY synced_at DESC LIMIT 10`
+    )
+    .all() as Array<{
+    page_title: string;
+    tasks_created: number;
+    synced_at: string;
+  }>;
+
+  return {
+    connected,
+    notebookName,
+    lastSync: lastSync?.synced_at || null,
+    recentScans,
+  };
+}

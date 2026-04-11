@@ -4,6 +4,7 @@ import db from "./db.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
+import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -100,7 +101,7 @@ When Marcel asks you to do something:
 - Use the available tools to take action immediately
 - Confirm what you did in your response
 - If the request is ambiguous (e.g. "mark the Vivek thing done" when there are multiple Vivek tasks), ask for clarification
-- You can scan Slack and email on demand — if Marcel asks "check my Slack" or "any new emails?", use the scan tools
+- You can scan Slack, email, and OneNote on demand — if Marcel asks "check my Slack", "any new emails?", or "scan my OneNote/GTD", use the appropriate scan tools
 - You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
 
 When Marcel asks about his tasks or priorities:
@@ -233,6 +234,16 @@ const CHAT_TOOLS: Tool[] = [
     name: "sync_calendar",
     description:
       "Sync Marcel's calendars (Google and/or Microsoft) right now to get the latest events. Use when Marcel asks about today's schedule or wants a calendar refresh.",
+    input_schema: {
+      type: "object" as const,
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: "scan_onenote",
+    description:
+      "Scan Marcel's OneNote GTD notebook right now for tasks and to-dos. Use when Marcel asks to check his OneNote, GTD notebook, or personal notes for tasks.",
     input_schema: {
       type: "object" as const,
       properties: {},
@@ -397,6 +408,24 @@ async function executeToolCall(
       } catch (err) {
         console.error("Chat agent: email scan failed:", err);
         return JSON.stringify({ error: `Email scan failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+    }
+
+    case "scan_onenote": {
+      if (!isOneNoteConnected()) {
+        return JSON.stringify({ error: "OneNote is not connected. Visit /auth/onenote to authorize your personal Microsoft account." });
+      }
+      try {
+        const result = await scanOneNoteForTasks();
+        console.log(`Chat agent: triggered OneNote scan — ${result.tasksCreated} new tasks`);
+        return JSON.stringify({
+          success: true,
+          pages_scanned: result.pagesScanned,
+          tasks_created: result.tasksCreated,
+        });
+      } catch (err) {
+        console.error("Chat agent: OneNote scan failed:", err);
+        return JSON.stringify({ error: `OneNote scan failed: ${err instanceof Error ? err.message : String(err)}` });
       }
     }
 
