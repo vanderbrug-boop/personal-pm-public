@@ -48,6 +48,14 @@ export interface ApiBriefing {
   acknowledged: boolean;
 }
 
+export interface ApiMeetingPrep {
+  time: string;
+  title: string;
+  attendees: string[];
+  related_task_ids: string[];
+  prep_note: string;
+}
+
 export interface ApiMorningBriefing extends ApiBriefing {
   type: "morning";
   greeting: string;
@@ -59,6 +67,7 @@ export interface ApiMorningBriefing extends ApiBriefing {
     waiting_on: string;
     days_waiting: number;
   }>;
+  meeting_prep?: ApiMeetingPrep[];
 }
 
 export interface ApiCalendarEvent {

@@ -18,7 +18,16 @@ Your output must be ONLY valid JSON with this exact structure:
   "reasoning": "One sentence explaining why these are the top picks.",
   "nudge": "Optional: one proactive observation. null if nothing notable.",
   "greeting": "A brief, personal one-sentence morning message summarizing the day ahead. Warm but direct.",
-  "calendar_summary": "One line about today's meetings. null if no meetings."
+  "calendar_summary": "One line about today's meetings. null if no meetings.",
+  "meeting_prep": [
+    {
+      "time": "11:00 AM",
+      "title": "Weekly Sync",
+      "attendees": ["Andrew Butler"],
+      "related_task_ids": ["task-id-1", "task-id-2"],
+      "prep_note": "3 adropin tasks to discuss with Andrew"
+    }
+  ]
 }
 
 Rules:
@@ -28,6 +37,8 @@ Rules:
 - The greeting should mention the most important thing about the day: overdue items, big meetings, delegation follow-ups, or if it's a light day, say so
 - If there are delegation follow-ups (people Marcel is waiting on), mention the most urgent one in the greeting
 - The calendar_summary should be useful: "5 meetings, first at 9:00 AM (1:1 with Sam)" not just "5 meetings"
+- For each work meeting today that would benefit from prep (skip personal/family events like lunch, gym, 1:1 with Belinda), identify which open tasks are relevant by matching attendee names, meeting title, topic, or project keywords. Include a brief prep_note.
+- meeting_prep should only include meetings that have relevant open tasks. Empty array if no meetings need prep.
 - Keep everything SHORT — this is a glanceable morning briefing, not a report
 
 Return ONLY valid JSON. No explanation, no markdown.`;
@@ -51,6 +62,9 @@ interface CalendarRow {
   end_time: string;
   calendar_name: string | null;
   category: string;
+  attendees: string | null;
+  organizer: string | null;
+  description: string | null;
 }
 
 interface DelegationFollowup {
@@ -58,6 +72,14 @@ interface DelegationFollowup {
   title: string;
   waiting_on: string;
   days_waiting: number;
+}
+
+export interface MeetingPrepItem {
+  time: string;
+  title: string;
+  attendees: string[];
+  related_task_ids: string[];
+  prep_note: string;
 }
 
 export interface MorningBriefingContent {
@@ -69,6 +91,7 @@ export interface MorningBriefingContent {
   calendar_summary: string | null;
   overdue_count: number;
   delegation_followups: DelegationFollowup[];
+  meeting_prep: MeetingPrepItem[];
 }
 
 export async function generateMorningBriefing(): Promise<MorningBriefingContent | null> {
@@ -111,7 +134,7 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
   const todayEnd = `${today}T23:59:59`;
   const calendarEvents = db
     .prepare(
-      "SELECT title, start_time, end_time, calendar_name, category FROM calendar_events WHERE start_time >= ? AND start_time <= ? ORDER BY start_time"
+      "SELECT title, start_time, end_time, calendar_name, category, attendees, organizer, description FROM calendar_events WHERE start_time >= ? AND start_time <= ? ORDER BY start_time"
     )
     .all(todayStart, todayEnd) as CalendarRow[];
 
@@ -153,7 +176,16 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
   if (calendarEvents.length > 0) {
     for (const e of calendarEvents) {
       const start = e.start_time.split("T")[1]?.slice(0, 5) || e.start_time;
-      calendarStr += `- ${start}: ${e.title} (${e.calendar_name || e.category})\n`;
+      let line = `- ${start}: ${e.title} (${e.calendar_name || e.category})`;
+      if (e.attendees) {
+        try {
+          const names = JSON.parse(e.attendees) as string[];
+          if (names.length > 0) line += ` [attendees: ${names.join(", ")}]`;
+        } catch {}
+      }
+      if (e.organizer) line += ` [organizer: ${e.organizer}]`;
+      if (e.description) line += ` [desc: ${e.description.slice(0, 120)}]`;
+      calendarStr += line + "\n";
     }
   } else {
     calendarStr = "No events today.\n";
@@ -191,7 +223,7 @@ Generate the morning briefing JSON.`;
   try {
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
-      max_tokens: 512,
+      max_tokens: 768,
       system: MORNING_SYSTEM_PROMPT,
       messages: [{ role: "user", content: userMessage }],
     });
@@ -205,6 +237,7 @@ Generate the morning briefing JSON.`;
       nudge: string | null;
       greeting: string;
       calendar_summary: string | null;
+      meeting_prep?: MeetingPrepItem[];
     };
 
     // Validate
@@ -216,6 +249,12 @@ Generate the morning briefing JSON.`;
     // Filter to valid task IDs
     const validIds = new Set(openTasks.map((t) => t.id));
     parsed.focus_ids = parsed.focus_ids.filter((id) => validIds.has(id));
+
+    // Validate meeting_prep task IDs
+    const meetingPrep = (parsed.meeting_prep || []).map((mp) => ({
+      ...mp,
+      related_task_ids: mp.related_task_ids.filter((id) => validIds.has(id)),
+    }));
 
     const briefing: MorningBriefingContent = {
       type: "morning",
@@ -231,6 +270,7 @@ Generate the morning briefing JSON.`;
         waiting_on: d.waiting_on,
         days_waiting: d.days_waiting,
       })),
+      meeting_prep: meetingPrep,
     };
 
     // Store in briefings table

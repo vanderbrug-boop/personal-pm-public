@@ -18,6 +18,7 @@ import {
 } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
+import { checkUpcomingMeetings } from "./services/meeting-prep.js";
 import { sendPushToAll, logNotification, wasNotificationSent } from "./services/push.js";
 import db from "./db.js";
 
@@ -195,7 +196,20 @@ export function startCronJobs() {
     { timezone: "America/Los_Angeles" }
   );
 
+  // Meeting prep check: every 15 min during work hours (Mon-Fri 8am-7pm PT)
+  cron.schedule(
+    "*/15 8-19 * * 1-5",
+    async () => {
+      try {
+        await checkUpcomingMeetings();
+      } catch (err) {
+        console.error("[cron] Meeting prep check failed:", err);
+      }
+    },
+    { timezone: "America/Los_Angeles" }
+  );
+
   console.log(
-    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 2h waking hours, morning briefing: 6:30am PT)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 2h waking hours, morning briefing: 6:30am PT, meeting prep: 15m work hours)"
   );
 }

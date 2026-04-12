@@ -341,21 +341,24 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
   );
 
   const data = await graphGet(
-    `/me/calendarView?startDateTime=${startOfDay.toISOString()}&endDateTime=${endOfDay.toISOString()}&$select=subject,start,end,location,webLink,organizer,isAllDay&$orderby=start/dateTime&$top=100`
+    `/me/calendarView?startDateTime=${startOfDay.toISOString()}&endDateTime=${endOfDay.toISOString()}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`
   );
 
   const events = data.value || [];
   let synced = 0;
 
   const upsertStmt = db.prepare(`
-    INSERT INTO calendar_events (id, ms_event_id, provider, title, start_time, end_time, calendar_name, calendar_id, category, synced_at)
-    VALUES (?, ?, 'microsoft', ?, ?, ?, ?, ?, 'work', ?)
+    INSERT INTO calendar_events (id, ms_event_id, provider, title, start_time, end_time, calendar_name, calendar_id, category, attendees, organizer, description, synced_at)
+    VALUES (?, ?, 'microsoft', ?, ?, ?, ?, ?, 'work', ?, ?, ?, ?)
     ON CONFLICT(ms_event_id) DO UPDATE SET
       title = excluded.title,
       start_time = excluded.start_time,
       end_time = excluded.end_time,
       calendar_name = excluded.calendar_name,
       category = excluded.category,
+      attendees = excluded.attendees,
+      organizer = excluded.organizer,
+      description = excluded.description,
       synced_at = excluded.synced_at
   `);
 
@@ -387,6 +390,16 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
     const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
     const eventId = event.id || crypto.randomUUID();
 
+    // Extract attendees, organizer, description
+    const attendees = (event.attendees || [])
+      .filter((a: { type?: string }) => a.type !== "resource")
+      .map((a: { emailAddress?: { name?: string; address?: string } }) =>
+        a.emailAddress?.name || a.emailAddress?.address?.split("@")[0] || ""
+      )
+      .filter(Boolean);
+    const organizerName = event.organizer?.emailAddress?.name || event.organizer?.emailAddress?.address?.split("@")[0] || null;
+    const eventDescription = event.bodyPreview || null;
+
     upsertStmt.run(
       crypto.randomUUID(),
       eventId,
@@ -395,6 +408,9 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
       endTimeStr,
       "Outlook Calendar",
       "microsoft-primary",
+      attendees.length > 0 ? JSON.stringify(attendees) : null,
+      organizerName,
+      eventDescription,
       new Date().toISOString()
     );
 

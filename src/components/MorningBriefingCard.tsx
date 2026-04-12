@@ -56,6 +56,34 @@ export function MorningBriefingCard({
         )}
       </div>
 
+      {/* Meeting Prep */}
+      {briefing.meeting_prep && briefing.meeting_prep.length > 0 && (
+        <div className="mt-2.5">
+          <p
+            className="uppercase tracking-wider font-semibold mb-1"
+            style={{ fontSize: 10, color: "var(--text-tertiary)" }}
+          >
+            Meeting prep
+          </p>
+          {briefing.meeting_prep.map((mp, i) => (
+            <div key={i} className="mb-1.5">
+              <p
+                className="font-medium leading-snug"
+                style={{ fontSize: 12, color: "var(--work-text)" }}
+              >
+                {mp.time} — {mp.title}
+              </p>
+              <p
+                className="leading-snug"
+                style={{ fontSize: 12, color: "var(--text-secondary)" }}
+              >
+                {mp.prep_note}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Delegation follow-ups */}
       {briefing.delegation_followups && briefing.delegation_followups.length > 0 && (
         <div className="mt-2.5">

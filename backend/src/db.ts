@@ -98,6 +98,19 @@ export function initDb() {
     .all() as Array<{ name: string }>;
   const colNames = columns.map((c) => c.name);
 
+  if (!colNames.includes("attendees")) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN attendees TEXT`);
+    console.log("Migration: added attendees column to calendar_events");
+  }
+  if (!colNames.includes("organizer")) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN organizer TEXT`);
+    console.log("Migration: added organizer column to calendar_events");
+  }
+  if (!colNames.includes("description")) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN description TEXT`);
+    console.log("Migration: added description column to calendar_events");
+  }
+
   if (!colNames.includes("provider")) {
     db.exec(
       `ALTER TABLE calendar_events ADD COLUMN provider TEXT DEFAULT 'google' CHECK (provider IN ('google', 'microsoft'))`

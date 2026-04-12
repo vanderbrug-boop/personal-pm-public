@@ -185,14 +185,17 @@ export async function syncCalendar(): Promise<{
   let totalSynced = 0;
 
   const upsertStmt = db.prepare(`
-    INSERT INTO calendar_events (id, google_event_id, title, start_time, end_time, calendar_name, calendar_id, category, synced_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO calendar_events (id, google_event_id, title, start_time, end_time, calendar_name, calendar_id, category, attendees, organizer, description, synced_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(google_event_id) DO UPDATE SET
       title = excluded.title,
       start_time = excluded.start_time,
       end_time = excluded.end_time,
       calendar_name = excluded.calendar_name,
       category = excluded.category,
+      attendees = excluded.attendees,
+      organizer = excluded.organizer,
+      description = excluded.description,
       synced_at = excluded.synced_at
   `);
 
@@ -238,6 +241,14 @@ export async function syncCalendar(): Promise<{
         const calendarName = cal.summary || "Unknown";
         const category = categorizeEvent(event.summary, calendarName);
 
+        // Extract attendees (exclude self), organizer, description
+        const attendees = (event.attendees || [])
+          .filter((a) => !a.self)
+          .map((a) => a.displayName || a.email?.split("@")[0] || "")
+          .filter(Boolean);
+        const organizerName = event.organizer?.displayName || event.organizer?.email?.split("@")[0] || null;
+        const eventDescription = event.description || null;
+
         upsertStmt.run(
           crypto.randomUUID(),
           event.id,
@@ -247,6 +258,9 @@ export async function syncCalendar(): Promise<{
           calendarName,
           cal.id,
           category,
+          attendees.length > 0 ? JSON.stringify(attendees) : null,
+          organizerName,
+          eventDescription,
           new Date().toISOString()
         );
 
