@@ -230,6 +230,7 @@ interface Section {
 interface Page {
   id: string;
   title: string;
+  createdDateTime: string;
   lastModifiedDateTime: string;
 }
 
@@ -247,7 +248,7 @@ async function getNotebookSections(notebookId: string): Promise<Section[]> {
 
 async function getSectionPages(sectionId: string): Promise<Page[]> {
   const data = await graphGet(
-    `/me/onenote/sections/${sectionId}/pages?$select=id,title,lastModifiedDateTime&$orderby=lastModifiedDateTime desc&$top=50`
+    `/me/onenote/sections/${sectionId}/pages?$select=id,title,createdDateTime,lastModifiedDateTime&$orderby=lastModifiedDateTime desc&$top=50`
   );
   return data.value || [];
 }
@@ -432,6 +433,10 @@ export async function scanOneNoteForTasks(): Promise<{
               const status =
                 isWaitingForSection || task.waiting_on ? "waiting" : "open";
 
+              // Use the OneNote page's creation date so task age reflects
+              // when the note was originally created, not when it was scanned
+              const createdAt = page.createdDateTime || now;
+
               db.prepare(
                 `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, 'onenote', ?, ?, ?, ?, ?)`
@@ -445,7 +450,7 @@ export async function scanOneNoteForTasks(): Promise<{
                 sourceUrl,
                 task.due_date || null,
                 waitingOn,
-                now,
+                createdAt,
                 now
               );
               tasksCreated++;

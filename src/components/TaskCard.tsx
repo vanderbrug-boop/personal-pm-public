@@ -41,28 +41,39 @@ function getUrgency(task: ApiTask): "overdue" | "dueSoon" | "onTrack" {
 }
 
 function formatAgeBadge(task: ApiTask): string {
-  if (task.due_date) {
-    const now = new Date();
-    const due = new Date(task.due_date);
-    const diff = due.getTime() - now.getTime();
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-
-    if (days < 0) return `${Math.abs(days)}d overdue`;
-    if (days === 0) return "Due today";
-    if (days === 1) return "Due tomorrow";
-    if (days <= 7) {
-      return `Due ${due.toLocaleDateString("en-US", { weekday: "short" })}`;
-    }
-    return `Due in ${days}d`;
-  }
-
   const age = Math.floor(
     (Date.now() - new Date(task.created_at).getTime()) /
       (1000 * 60 * 60 * 24)
   );
   if (age === 0) return "Today";
-  if (age === 1) return "1d ago";
-  return `${age}d ago`;
+  if (age === 1) return "1d";
+  return `${age}d`;
+}
+
+function formatDueBadge(task: ApiTask): string | null {
+  if (!task.due_date) return null;
+  const now = new Date();
+  const due = new Date(task.due_date);
+  const diff = due.getTime() - now.getTime();
+  const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+
+  if (days < 0) return `${Math.abs(days)}d overdue`;
+  if (days === 0) return "Due today";
+  if (days === 1) return "Due tomorrow";
+  if (days <= 7) {
+    return `Due ${due.toLocaleDateString("en-US", { weekday: "short" })}`;
+  }
+  return `Due in ${days}d`;
+}
+
+function getDueUrgency(task: ApiTask): "overdue" | "dueSoon" | "onTrack" {
+  if (!task.due_date) return "onTrack";
+  const now = new Date();
+  const due = new Date(task.due_date);
+  const threeDays = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+  if (due < now) return "overdue";
+  if (due < threeDays) return "dueSoon";
+  return "onTrack";
 }
 
 export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
@@ -302,25 +313,41 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
             </span>
 
             <span
-              className="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
+              className="inline-flex items-center rounded-full px-2 py-0.5"
               style={{
                 fontSize: 11,
-                backgroundColor:
-                  urgency === "overdue"
-                    ? "var(--overdue-bg)"
-                    : urgency === "dueSoon"
-                      ? "var(--due-soon-bg)"
-                      : "var(--bg-tertiary)",
-                color:
-                  urgency === "overdue"
-                    ? "var(--overdue-text)"
-                    : urgency === "dueSoon"
-                      ? "var(--due-soon-text)"
-                      : "var(--text-secondary)",
+                backgroundColor: "var(--bg-tertiary)",
+                color: "var(--text-tertiary)",
               }}
             >
               {formatAgeBadge(task)}
             </span>
+
+            {formatDueBadge(task) && (() => {
+              const dueUrg = getDueUrgency(task);
+              return (
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
+                  style={{
+                    fontSize: 11,
+                    backgroundColor:
+                      dueUrg === "overdue"
+                        ? "var(--overdue-bg)"
+                        : dueUrg === "dueSoon"
+                          ? "var(--due-soon-bg)"
+                          : "var(--bg-tertiary)",
+                    color:
+                      dueUrg === "overdue"
+                        ? "var(--overdue-text)"
+                        : dueUrg === "dueSoon"
+                          ? "var(--due-soon-text)"
+                          : "var(--text-secondary)",
+                  }}
+                >
+                  {formatDueBadge(task)}
+                </span>
+              );
+            })()}
 
             {SOURCE_ICONS[task.source] && (
               <span
