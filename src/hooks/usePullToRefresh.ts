@@ -2,8 +2,8 @@
 
 import { useRef, useState, useEffect, useCallback, type RefObject } from "react";
 
-const THRESHOLD = 80;
-const MAX_PULL = 120;
+const THRESHOLD = 60;
+const MAX_PULL = 100;
 
 export function usePullToRefresh(
   onRefresh: () => Promise<void>,
@@ -13,54 +13,61 @@ export function usePullToRefresh(
   const [refreshing, setRefreshing] = useState(false);
 
   const startYRef = useRef(0);
+  const pullDistanceRef = useRef(0);
   const pullingRef = useRef(false);
+  const refreshingRef = useRef(false);
+
+  // Keep refs in sync
+  refreshingRef.current = refreshing;
 
   const handleTouchStart = useCallback(
     (e: TouchEvent) => {
-      if (refreshing) return;
+      if (refreshingRef.current) return;
       const el = containerRef.current;
       if (!el || el.scrollTop > 0) return;
       startYRef.current = e.touches[0].clientY;
       pullingRef.current = false;
     },
-    [containerRef, refreshing]
+    [containerRef]
   );
 
   const handleTouchMove = useCallback(
     (e: TouchEvent) => {
-      if (refreshing) return;
+      if (refreshingRef.current) return;
       const el = containerRef.current;
-      if (!el || el.scrollTop > 0) {
-        // If scrolled down, reset
+      if (!el) return;
+
+      // If already pulling, check scroll position
+      if (el.scrollTop > 0) {
         if (pullingRef.current) {
           pullingRef.current = false;
+          pullDistanceRef.current = 0;
           setPullDistance(0);
         }
         return;
       }
 
       const deltaY = e.touches[0].clientY - startYRef.current;
-      if (deltaY > 10) {
+      if (deltaY > 5) {
         pullingRef.current = true;
-        // Apply resistance: diminishing returns past threshold
-        const distance = Math.min(deltaY * 0.5, MAX_PULL);
+        const distance = Math.min(deltaY * 0.4, MAX_PULL);
+        pullDistanceRef.current = distance;
         setPullDistance(distance);
-        // Prevent native scroll while pulling
-        if (distance > 0) {
-          e.preventDefault();
-        }
+        e.preventDefault();
       }
     },
-    [containerRef, refreshing]
+    [containerRef]
   );
 
   const handleTouchEnd = useCallback(async () => {
     if (!pullingRef.current) return;
     pullingRef.current = false;
 
-    if (pullDistance >= THRESHOLD) {
+    const distance = pullDistanceRef.current;
+    if (distance >= THRESHOLD) {
       setRefreshing(true);
-      setPullDistance(THRESHOLD * 0.5); // Hold at a smaller height while refreshing
+      setPullDistance(40);
+      pullDistanceRef.current = 40;
       try {
         await onRefresh();
       } catch {
@@ -68,14 +75,14 @@ export function usePullToRefresh(
       }
       setRefreshing(false);
     }
+    pullDistanceRef.current = 0;
     setPullDistance(0);
-  }, [pullDistance, onRefresh]);
+  }, [onRefresh]);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
-    // passive: false needed so we can preventDefault on touchmove
     el.addEventListener("touchstart", handleTouchStart, { passive: true });
     el.addEventListener("touchmove", handleTouchMove, { passive: false });
     el.addEventListener("touchend", handleTouchEnd, { passive: true });
