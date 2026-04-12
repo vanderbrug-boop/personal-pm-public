@@ -24,6 +24,7 @@ Rules:
 - Consider the time of day and day of week (don't suggest work tasks at 9pm Saturday)
 - If behavioral patterns show Marcel ignores certain types of tasks, deprioritize them slightly but still surface them occasionally with a nudge
 - Tasks that are aging without action deserve a nudge
+- IMPORTANT: Pay special attention to "waiting" tasks (delegated to others). If Marcel asked someone for something 5+ days ago and hasn't gotten it, surface it in the focus list or nudge — he likely needs to follow up. Include the person's name: "You asked [name] for X [N] days ago — time to follow up?"
 - Keep reasoning and nudge SHORT — one sentence each max
 
 Return ONLY valid JSON. No explanation, no markdown.`;

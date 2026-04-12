@@ -79,12 +79,22 @@ function computeSourceScore(source: string, sourceContext: string | null): numbe
   return score;
 }
 
-function computeStatusBonus(status: string): number {
-  switch (status) {
-    case 'in_progress': return 10;
-    case 'waiting': return -20;
-    default: return 0;
+function computeStatusBonus(status: string, createdAt: string, today: Date): number {
+  if (status === 'in_progress') return 10;
+
+  if (status === 'waiting') {
+    // Waiting tasks get a BONUS when aging — Marcel needs to follow up
+    const created = new Date(createdAt);
+    if (isNaN(created.getTime())) return 0;
+    const ageDays = daysBetween(created, today);
+
+    if (ageDays >= 14) return 40;  // 2+ weeks — definitely needs follow-up
+    if (ageDays >= 7) return 25;   // 1+ week — should probably nudge
+    if (ageDays >= 5) return 10;   // 5 days — starting to age
+    return -10;                     // Fresh — slight deprioritize (can't act on it yet)
   }
+
+  return 0;
 }
 
 export function computeFocusScore(task: TaskRow): number {
@@ -95,7 +105,7 @@ export function computeFocusScore(task: TaskRow): number {
   const priorityScore = computePriorityScore(task.priority);
   const ageScore = computeAgeScore(task.created_at, hasDueDate, today);
   const sourceScore = computeSourceScore(task.source, task.source_context);
-  const statusBonus = computeStatusBonus(task.status);
+  const statusBonus = computeStatusBonus(task.status, task.created_at, today);
 
   return dueScore + priorityScore + ageScore + sourceScore + statusBonus;
 }
