@@ -59,6 +59,18 @@ export function Dashboard() {
     setRefreshing(true);
     try {
       await Promise.all([refresh(), refreshCalendar()]);
+      // Regenerate morning briefing in background (fixes stale/UTC-cached briefings)
+      api.regenerateBriefing().then(() => {
+        api.getLatestMorningBriefing().then((mb) => {
+          if (mb && !mb.acknowledged) {
+            const today = new Date().toISOString().split("T")[0];
+            const generatedDate = mb.generated_at?.split("T")[0];
+            if (generatedDate === today) {
+              setMorningBriefing(mb);
+            }
+          }
+        }).catch(() => {});
+      }).catch(() => {});
     } finally {
       setRefreshing(false);
     }
