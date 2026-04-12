@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Tool, MessageParam, ContentBlockParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages.js";
+import type { Tool, ToolUnion, MessageParam, ContentBlockParam, ToolResultBlockParam, WebSearchTool20250305 } from "@anthropic-ai/sdk/resources/messages.js";
 import db from "./db.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
@@ -106,6 +106,7 @@ When Marcel asks you to do something:
 - You can scan Slack, email, and OneNote on demand — if Marcel asks "check my Slack", "any new emails?", or "scan my OneNote/GTD", use the appropriate scan tools
 - You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
 - You can snooze tasks (hide temporarily) or defer them to someday/maybe — use these when Marcel says "not now", "remind me later", "someday", etc.
+- You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -115,7 +116,20 @@ When Marcel asks about his tasks or priorities:
 
 Keep responses short — 2-3 sentences for actions, a short paragraph for overviews. This is a chat, not a report.`;
 
-const CHAT_TOOLS: Tool[] = [
+const WEB_SEARCH_TOOL: WebSearchTool20250305 = {
+  type: "web_search_20250305",
+  name: "web_search",
+  user_location: {
+    type: "approximate",
+    city: "San Francisco",
+    region: "California",
+    country: "US",
+    timezone: "America/Los_Angeles",
+  },
+};
+
+const CHAT_TOOLS: ToolUnion[] = [
+  WEB_SEARCH_TOOL,
   {
     name: "mark_task_done",
     description:
@@ -703,7 +717,7 @@ export async function handleChatMessage(userMessage: string): Promise<string> {
   // Initial Claude call
   let response = await anthropic.messages.create({
     model: "claude-sonnet-4-20250514",
-    max_tokens: 1024,
+    max_tokens: 2048,
     system: systemPrompt,
     tools: CHAT_TOOLS,
     messages,
@@ -735,7 +749,7 @@ export async function handleChatMessage(userMessage: string): Promise<string> {
 
     response = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
-      max_tokens: 1024,
+      max_tokens: 2048,
       system: systemPrompt,
       tools: CHAT_TOOLS,
       messages,

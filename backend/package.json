@@ -11,7 +11,7 @@
     "db:seed": "unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL && tsx --env-file=.env src/db-seed.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.39.0",
+    "@anthropic-ai/sdk": "^0.88.0",
     "@hono/node-server": "^1.13.0",
     "@slack/web-api": "^7.15.0",
     "better-sqlite3": "^11.7.0",
