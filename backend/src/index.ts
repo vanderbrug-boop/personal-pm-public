@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { serve } from "@hono/node-server";
 import { initDb } from "./db.js";
+import db from "./db.js";
 import taskRoutes from "./routes/tasks.js";
 import calendarRoutes from "./routes/calendar.js";
 import authRoutes from "./routes/auth.js";
@@ -49,6 +50,31 @@ app.route("/api/calendar", calendarRoutes);
 app.route("/auth", authRoutes);
 app.route("/api/integrations/slack", slackRoutes);
 app.route("/api/chat", chatRoutes);
+
+// Briefings API
+app.get("/api/briefings/latest", (c) => {
+  const row = db
+    .prepare(
+      "SELECT id, content, generated_at, acknowledged FROM briefings ORDER BY generated_at DESC LIMIT 1"
+    )
+    .get() as
+    | { id: string; content: string; generated_at: string; acknowledged: number }
+    | undefined;
+
+  if (!row) return c.json(null);
+
+  try {
+    const parsed = JSON.parse(row.content);
+    return c.json({
+      id: row.id,
+      ...parsed,
+      generated_at: row.generated_at,
+      acknowledged: !!row.acknowledged,
+    });
+  } catch {
+    return c.json({ id: row.id, content: row.content, generated_at: row.generated_at });
+  }
+});
 
 // Initialize database, start cron jobs, and start server
 initDb();

@@ -33,6 +33,18 @@ export interface ApiTask {
   updated_at: string;
   completed_at: string | null;
   notes: string | null;
+  snoozed_until: string | null;
+  source_context: string | null;
+  _focus_score?: number;
+}
+
+export interface ApiBriefing {
+  id: string;
+  focus_ids: string[];
+  reasoning: string;
+  nudge: string | null;
+  generated_at: string;
+  acknowledged: boolean;
 }
 
 export interface ApiCalendarEvent {
@@ -92,6 +104,28 @@ export const api = {
     return request<{ success: boolean }>(`/api/tasks/${id}`, {
       method: "DELETE",
     });
+  },
+
+  snoozeTask(id: string, options: { hours?: number; until?: string }) {
+    return request<ApiTask>(`/api/tasks/${id}/snooze`, {
+      method: "POST",
+      body: JSON.stringify(options),
+    });
+  },
+
+  deferTask(id: string, reviewDate?: string) {
+    return request<ApiTask>(`/api/tasks/${id}/defer`, {
+      method: "POST",
+      body: JSON.stringify({ review_date: reviewDate }),
+    });
+  },
+
+  getSnoozedTasks() {
+    return request<ApiTask[]>("/api/tasks/snoozed");
+  },
+
+  getLatestBriefing() {
+    return request<ApiBriefing | null>("/api/briefings/latest");
   },
 
   // Calendar

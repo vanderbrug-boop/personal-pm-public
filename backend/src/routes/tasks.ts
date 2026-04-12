@@ -1,17 +1,24 @@
 import { Hono } from "hono";
 import db from "../db.js";
 import { extractTasks } from "../agent.js";
+import { sortTasksByFocusScore } from "../scoring.js";
 
 const tasks = new Hono();
 
-// GET /api/tasks — list tasks with optional filters
+// GET /api/tasks — list tasks with optional filters, sorted by focus score
 tasks.get("/", (c) => {
   const category = c.req.query("category");
   const status = c.req.query("status");
   const priority = c.req.query("priority");
+  const includeSnoozed = c.req.query("include_snoozed") === "true";
 
   let sql = "SELECT * FROM tasks WHERE status != 'archived'";
   const params: string[] = [];
+
+  // Filter out snoozed tasks by default
+  if (!includeSnoozed) {
+    sql += " AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))";
+  }
 
   if (category) {
     sql += " AND category = ?";
@@ -29,6 +36,19 @@ tasks.get("/", (c) => {
   sql += " ORDER BY created_at DESC";
 
   const rows = db.prepare(sql).all(...params);
+
+  // Sort by focus score instead of just created_at
+  const sorted = sortTasksByFocusScore(rows as Parameters<typeof sortTasksByFocusScore>[0]);
+  return c.json(sorted);
+});
+
+// GET /api/tasks/snoozed — get currently snoozed tasks
+tasks.get("/snoozed", (c) => {
+  const rows = db
+    .prepare(
+      "SELECT * FROM tasks WHERE status != 'archived' AND snoozed_until IS NOT NULL AND snoozed_until > datetime('now') ORDER BY snoozed_until ASC"
+    )
+    .all();
   return c.json(rows);
 });
 
@@ -86,8 +106,8 @@ tasks.post("/", async (c) => {
   const now = new Date().toISOString();
 
   const stmt = db.prepare(`
-    INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at, notes, source_context)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -103,7 +123,8 @@ tasks.post("/", async (c) => {
     body.waiting_on || null,
     now,
     now,
-    body.notes || null
+    body.notes || null,
+    body.source_context ? JSON.stringify(body.source_context) : null
   );
 
   const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
@@ -136,6 +157,8 @@ tasks.patch("/:id", async (c) => {
     "due_date",
     "waiting_on",
     "notes",
+    "snoozed_until",
+    "source_context",
   ];
 
   for (const field of allowedFields) {
@@ -159,7 +182,95 @@ tasks.patch("/:id", async (c) => {
     ...values
   );
 
+  // Log interaction for behavioral learning
+  if (body.status === "done") {
+    logInteraction(id, "completed", null);
+  } else if (body.snoozed_until) {
+    logInteraction(id, "snoozed", JSON.stringify({ until: body.snoozed_until }));
+  } else if (body.priority && body.priority !== existing.priority) {
+    logInteraction(
+      id,
+      "priority_changed",
+      JSON.stringify({ from: existing.priority, to: body.priority })
+    );
+  }
+
   const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  return c.json(updated);
+});
+
+// POST /api/tasks/:id/snooze — snooze a task
+tasks.post("/:id/snooze", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json();
+  const now = new Date().toISOString();
+
+  const existing = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    return c.json({ error: "Task not found" }, 404);
+  }
+
+  let snoozedUntil: string;
+  if (body.until) {
+    snoozedUntil = body.until;
+  } else if (body.hours) {
+    snoozedUntil = new Date(
+      Date.now() + body.hours * 60 * 60 * 1000
+    ).toISOString();
+  } else {
+    // Default: snooze until tomorrow 9am
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(9, 0, 0, 0);
+    snoozedUntil = tomorrow.toISOString();
+  }
+
+  db.prepare(
+    "UPDATE tasks SET snoozed_until = ?, updated_at = ? WHERE id = ?"
+  ).run(snoozedUntil, now, id);
+
+  logInteraction(id, "snoozed", JSON.stringify({ until: snoozedUntil }));
+
+  const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  console.log(`Task snoozed: "${existing.title}" until ${snoozedUntil}`);
+  return c.json(updated);
+});
+
+// POST /api/tasks/:id/defer — defer a task (someday/maybe)
+tasks.post("/:id/defer", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json();
+  const now = new Date().toISOString();
+
+  const existing = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    return c.json({ error: "Task not found" }, 404);
+  }
+
+  // Defer = set priority to low + snooze far into the future
+  let reviewDate: string;
+  if (body.review_date) {
+    reviewDate = body.review_date;
+  } else {
+    // Default: 30 days from now
+    const future = new Date();
+    future.setDate(future.getDate() + 30);
+    future.setHours(9, 0, 0, 0);
+    reviewDate = future.toISOString();
+  }
+
+  db.prepare(
+    "UPDATE tasks SET priority = 'low', snoozed_until = ?, updated_at = ? WHERE id = ?"
+  ).run(reviewDate, now, id);
+
+  logInteraction(id, "deferred", JSON.stringify({ review_date: reviewDate }));
+
+  const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  console.log(`Task deferred: "${existing.title}" until ${reviewDate}`);
   return c.json(updated);
 });
 
@@ -177,13 +288,15 @@ tasks.delete("/:id", (c) => {
     "UPDATE tasks SET status = 'archived', updated_at = ? WHERE id = ?"
   ).run(now, id);
 
+  logInteraction(id, "archived", null);
+
   return c.json({ success: true });
 });
 
 // POST /api/tasks/extract — send raw text to Claude for task extraction
 tasks.post("/extract", async (c) => {
   const body = await c.req.json();
-  const { text, source = "manual" } = body;
+  const { text, source = "manual", source_context = null } = body;
 
   if (!text || typeof text !== "string") {
     return c.json({ error: "text field is required" }, 400);
@@ -194,8 +307,8 @@ tasks.post("/extract", async (c) => {
 
     // Store extracted tasks in database
     const insertStmt = db.prepare(`
-      INSERT INTO tasks (id, title, description, category, priority, status, source, due_date, waiting_on, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, title, description, category, priority, status, source, due_date, waiting_on, created_at, updated_at, source_context)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const now = new Date().toISOString();
@@ -215,7 +328,8 @@ tasks.post("/extract", async (c) => {
         task.due_date || null,
         task.waiting_on || null,
         now,
-        now
+        now,
+        source_context ? JSON.stringify(source_context) : null
       );
       created.push({ id, ...task, status });
     }
@@ -229,5 +343,20 @@ tasks.post("/extract", async (c) => {
     return c.json({ error: "Task extraction failed" }, 500);
   }
 });
+
+// Helper: log a task interaction for behavioral learning
+function logInteraction(
+  taskId: string,
+  action: string,
+  details: string | null
+) {
+  try {
+    db.prepare(
+      "INSERT INTO task_interactions (id, task_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).run(crypto.randomUUID(), taskId, action, details, new Date().toISOString());
+  } catch (err) {
+    console.error("Failed to log interaction:", err);
+  }
+}
 
 export default tasks;

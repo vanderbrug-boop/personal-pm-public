@@ -8,6 +8,7 @@ import type { LifeArea } from "@/lib/types";
 interface TaskCardProps {
   task: ApiTask;
   onComplete?: (id: string) => void;
+  onActionSheet?: (task: ApiTask) => void;
 }
 
 function getUrgency(task: ApiTask): "overdue" | "dueSoon" | "onTrack" {
@@ -55,7 +56,7 @@ function formatAgeBadge(task: ApiTask): string {
   return `${age}d ago`;
 }
 
-export function TaskCard({ task, onComplete }: TaskCardProps) {
+export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
   const urgency = getUrgency(task);
   const category = task.category as LifeArea;
   const [completing, setCompleting] = useState(false);
@@ -63,28 +64,40 @@ export function TaskCard({ task, onComplete }: TaskCardProps) {
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
   const isHorizontalSwipe = useRef<boolean | null>(null);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function handleComplete() {
     if (!onComplete || completing) return;
     setCompleting(true);
-    // Brief animation then complete
     setTimeout(() => onComplete(task.id), 350);
   }
 
-  // Swipe gesture handlers
   function handleTouchStart(e: React.TouchEvent) {
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
     isHorizontalSwipe.current = null;
+
+    // Start long-press timer
+    if (onActionSheet) {
+      longPressTimer.current = setTimeout(() => {
+        onActionSheet(task);
+        touchStartX.current = null; // Cancel swipe
+      }, 500);
+    }
   }
 
   function handleTouchMove(e: React.TouchEvent) {
+    // Cancel long-press on any movement
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+
     if (touchStartX.current === null || touchStartY.current === null) return;
 
     const deltaX = e.touches[0].clientX - touchStartX.current;
     const deltaY = e.touches[0].clientY - touchStartY.current;
 
-    // Determine swipe direction on first significant move
     if (isHorizontalSwipe.current === null) {
       if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
         isHorizontalSwipe.current = Math.abs(deltaX) > Math.abs(deltaY);
@@ -94,15 +107,20 @@ export function TaskCard({ task, onComplete }: TaskCardProps) {
 
     if (!isHorizontalSwipe.current) return;
 
-    // Only allow right swipe
-    if (deltaX > 0) {
-      setSwipeX(deltaX);
-    }
+    // Right swipe (complete) or left swipe (action sheet)
+    setSwipeX(deltaX);
   }
 
   function handleTouchEnd() {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+
     if (swipeX > 120) {
       handleComplete();
+    } else if (swipeX < -80 && onActionSheet) {
+      onActionSheet(task);
     }
     setSwipeX(0);
     touchStartX.current = null;
@@ -112,7 +130,7 @@ export function TaskCard({ task, onComplete }: TaskCardProps) {
 
   return (
     <div className="relative overflow-hidden rounded-[8px]">
-      {/* Swipe reveal background */}
+      {/* Swipe right reveal — complete */}
       {swipeX > 0 && (
         <div
           className="absolute inset-0 flex items-center pl-4 rounded-[8px]"
@@ -133,12 +151,35 @@ export function TaskCard({ task, onComplete }: TaskCardProps) {
         </div>
       )}
 
+      {/* Swipe left reveal — action sheet */}
+      {swipeX < 0 && (
+        <div
+          className="absolute inset-0 flex items-center justify-end pr-4 rounded-[8px]"
+          style={{ backgroundColor: "var(--due-soon-bg)" }}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--due-soon-text)"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="1" />
+            <circle cx="19" cy="12" r="1" />
+            <circle cx="5" cy="12" r="1" />
+          </svg>
+        </div>
+      )}
+
       <div
         className="flex items-start gap-3 rounded-[8px] border-thin p-3"
         style={{
           backgroundColor: "var(--bg-secondary)",
-          transform: swipeX > 0 ? `translateX(${swipeX}px)` : undefined,
-          transition: swipeX > 0 ? "none" : "transform 0.2s ease, opacity 0.3s ease",
+          transform: swipeX !== 0 ? `translateX(${swipeX}px)` : undefined,
+          transition: swipeX !== 0 ? "none" : "transform 0.2s ease, opacity 0.3s ease",
           opacity: completing ? 0 : 1,
         }}
         onTouchStart={handleTouchStart}

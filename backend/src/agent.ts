@@ -24,8 +24,8 @@ For each action item found, return a JSON array of objects with:
 - waiting_on: person's name if this is a waiting-for item, null otherwise
 
 Priority guidelines:
-- critical: blocking other people's work, external deadlines within 24 hours
-- high: deadlines within a week, someone directly asked Marcel for something, kid-related school deadlines
+- critical: blocking other people's work, external deadlines within 24 hours, direct requests from Sam Alworth (CEO) that are time-sensitive
+- high: deadlines within a week, someone directly asked Marcel for something, kid-related school deadlines, ANY message from Sam Alworth (CEO of AcuraStem) — always at least "high"
 - medium: should be done soon but no hard deadline, routine follow-ups
 - low: nice to have, FYI items that might need action later
 
@@ -103,11 +103,13 @@ When Marcel asks you to do something:
 - If the request is ambiguous (e.g. "mark the Vivek thing done" when there are multiple Vivek tasks), ask for clarification
 - You can scan Slack, email, and OneNote on demand — if Marcel asks "check my Slack", "any new emails?", or "scan my OneNote/GTD", use the appropriate scan tools
 - You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
+- You can snooze tasks (hide temporarily) or defer them to someday/maybe — use these when Marcel says "not now", "remind me later", "someday", etc.
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
-- If he asks "what should I do next?", pick the single highest-impact item and explain why
+- If he asks "what should I do next?", pick the single highest-impact item and explain why. If a focus curation is available in the context, reference it.
 - Group by category (work/home/family/creative) when showing overviews
+- If tasks are snoozed, mention the count so Marcel knows things are parked
 
 Keep responses short — 2-3 sentences for actions, a short paragraph for overviews. This is a chat, not a report.`;
 
@@ -248,6 +250,48 @@ const CHAT_TOOLS: Tool[] = [
       type: "object" as const,
       properties: {},
       required: [],
+    },
+  },
+  {
+    name: "snooze_task",
+    description:
+      "Snooze a task so it disappears from the dashboard and reappears later. Use when Marcel wants to hide a task temporarily.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        task_id: {
+          type: "string",
+          description: "The UUID of the task to snooze",
+        },
+        hours: {
+          type: "number",
+          description: "Number of hours to snooze (e.g. 4 for 'later today', 24 for 'tomorrow')",
+        },
+        until: {
+          type: "string",
+          description: "ISO datetime to snooze until (alternative to hours)",
+        },
+      },
+      required: ["task_id"],
+    },
+  },
+  {
+    name: "defer_task",
+    description:
+      "Defer a task to someday/maybe. Sets priority to low and snoozes it for 30 days (or a custom review date). Use when Marcel says 'not now', 'someday', 'maybe later', or wants to park a task.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        task_id: {
+          type: "string",
+          description: "The UUID of the task to defer",
+        },
+        review_date: {
+          type: "string",
+          description: "ISO date when the task should resurface for review (defaults to 30 days from now)",
+        },
+      },
+      required: ["task_id"],
     },
   },
 ];
@@ -429,6 +473,81 @@ async function executeToolCall(
       }
     }
 
+    case "snooze_task": {
+      const taskId = toolInput.task_id as string;
+      const existing = db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as TaskRow | undefined;
+      if (!existing) return JSON.stringify({ error: "Task not found" });
+
+      let snoozedUntil: string;
+      if (toolInput.until) {
+        snoozedUntil = toolInput.until as string;
+      } else if (toolInput.hours) {
+        snoozedUntil = new Date(
+          Date.now() + (toolInput.hours as number) * 60 * 60 * 1000
+        ).toISOString();
+      } else {
+        // Default: snooze until tomorrow 9am
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(9, 0, 0, 0);
+        snoozedUntil = tomorrow.toISOString();
+      }
+
+      db.prepare(
+        "UPDATE tasks SET snoozed_until = ?, updated_at = ? WHERE id = ?"
+      ).run(snoozedUntil, now, taskId);
+
+      // Log interaction
+      db.prepare(
+        "INSERT INTO task_interactions (id, task_id, action, details, created_at) VALUES (?, ?, 'snoozed', ?, ?)"
+      ).run(crypto.randomUUID(), taskId, JSON.stringify({ until: snoozedUntil }), now);
+
+      console.log(`Chat agent: snoozed task — "${existing.title}" until ${snoozedUntil}`);
+      return JSON.stringify({
+        success: true,
+        task_id: taskId,
+        title: existing.title,
+        snoozed_until: snoozedUntil,
+      });
+    }
+
+    case "defer_task": {
+      const taskId = toolInput.task_id as string;
+      const existing = db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as TaskRow | undefined;
+      if (!existing) return JSON.stringify({ error: "Task not found" });
+
+      let reviewDate: string;
+      if (toolInput.review_date) {
+        reviewDate = toolInput.review_date as string;
+      } else {
+        const future = new Date();
+        future.setDate(future.getDate() + 30);
+        future.setHours(9, 0, 0, 0);
+        reviewDate = future.toISOString();
+      }
+
+      db.prepare(
+        "UPDATE tasks SET priority = 'low', snoozed_until = ?, updated_at = ? WHERE id = ?"
+      ).run(reviewDate, now, taskId);
+
+      // Log interaction
+      db.prepare(
+        "INSERT INTO task_interactions (id, task_id, action, details, created_at) VALUES (?, ?, 'deferred', ?, ?)"
+      ).run(crypto.randomUUID(), taskId, JSON.stringify({ review_date: reviewDate }), now);
+
+      console.log(`Chat agent: deferred task — "${existing.title}" until ${reviewDate}`);
+      return JSON.stringify({
+        success: true,
+        task_id: taskId,
+        title: existing.title,
+        deferred_until: reviewDate,
+      });
+    }
+
     case "sync_calendar": {
       const results: Record<string, unknown> = {};
       if (isGoogleConnected()) {
@@ -463,10 +582,10 @@ function buildContext(): string {
   const today = new Date().toISOString().split("T")[0];
   const now = new Date().toISOString();
 
-  // Open tasks summary
+  // Open tasks summary (excluding snoozed)
   const openTasks = db
     .prepare(
-      "SELECT id, title, category, priority, status, due_date, waiting_on, created_at FROM tasks WHERE status NOT IN ('done', 'archived') ORDER BY priority, created_at"
+      "SELECT id, title, category, priority, status, due_date, waiting_on, created_at, source_context FROM tasks WHERE status NOT IN ('done', 'archived') AND (snoozed_until IS NULL OR snoozed_until <= datetime('now')) ORDER BY priority, created_at"
     )
     .all() as TaskRow[];
 
@@ -474,6 +593,15 @@ function buildContext(): string {
   const overdueCount = openTasks.filter(
     (t) => t.due_date && t.due_date < now
   ).length;
+
+  // Snoozed count
+  const snoozedCount = (
+    db
+      .prepare(
+        "SELECT COUNT(*) as count FROM tasks WHERE status NOT IN ('done', 'archived') AND snoozed_until IS NOT NULL AND snoozed_until > datetime('now')"
+      )
+      .get() as { count: number }
+  ).count;
 
   // Today's calendar
   const todayStart = `${today}T00:00:00`;
@@ -484,7 +612,14 @@ function buildContext(): string {
     )
     .all(todayStart, todayEnd) as CalendarRow[];
 
-  let context = `\n--- CURRENT CONTEXT ---\nToday: ${today}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue)\n`;
+  // Latest briefing/focus curation
+  const latestBriefing = db
+    .prepare(
+      "SELECT content, generated_at FROM briefings ORDER BY generated_at DESC LIMIT 1"
+    )
+    .get() as { content: string; generated_at: string } | undefined;
+
+  let context = `\n--- CURRENT CONTEXT ---\nToday: ${today}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue, ${snoozedCount} snoozed)\n`;
 
   if (openTasks.length > 0) {
     context += "\nOpen tasks:\n";
@@ -507,6 +642,10 @@ function buildContext(): string {
     }
   } else {
     context += "\nNo calendar events today.\n";
+  }
+
+  if (latestBriefing) {
+    context += `\nLatest focus curation (${latestBriefing.generated_at}):\n${latestBriefing.content}\n`;
   }
 
   context += "--- END CONTEXT ---";

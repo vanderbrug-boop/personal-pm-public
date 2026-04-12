@@ -16,6 +16,7 @@ import {
   isOneNoteConnected,
   scanOneNoteForTasks,
 } from "./integrations/onenote.js";
+import { curateFocusList } from "./services/focus-curator.js";
 
 export function startCronJobs() {
   // Sync Google Calendar every 15 minutes
@@ -86,7 +87,21 @@ export function startCronJobs() {
     }
   });
 
+  // Curate focus list every 30 minutes during waking hours (7am-10pm PT)
+  cron.schedule("*/30 7-22 * * *", async () => {
+    try {
+      const result = await curateFocusList();
+      if (result) {
+        console.log(
+          `[cron] Focus curation: ${result.focus_ids.length} tasks selected`
+        );
+      }
+    } catch (err) {
+      console.error("[cron] Focus curation failed:", err);
+    }
+  });
+
   console.log(
-    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 30m waking hours)"
   );
 }

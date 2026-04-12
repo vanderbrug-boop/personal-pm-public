@@ -27,6 +27,7 @@ interface SlackMessage {
   ts: string;
   channel: string;
   permalink?: string;
+  senderName?: string;
 }
 
 // Get Marcel's Slack user ID by looking up the bot's auth info,
@@ -68,6 +69,29 @@ async function getMarcelUserId(): Promise<string | null> {
   return null;
 }
 
+// Cache for user display names (userId -> displayName)
+const userNameCache = new Map<string, string>();
+
+async function resolveUserName(userId: string): Promise<string | undefined> {
+  if (userNameCache.has(userId)) return userNameCache.get(userId);
+
+  const slack = getClient();
+  try {
+    const result = await slack.users.info({ user: userId });
+    const name =
+      result.user?.profile?.real_name ||
+      result.user?.profile?.display_name ||
+      result.user?.name;
+    if (name) {
+      userNameCache.set(userId, name);
+      return name;
+    }
+  } catch {
+    // Ignore lookup failures
+  }
+  return undefined;
+}
+
 // Get the last sync timestamp for a channel
 function getLastSyncTs(channelId: string): string | null {
   const row = db
@@ -96,14 +120,15 @@ function storeTask(
     due_date: string | null;
     waiting_on: string | null;
   },
-  sourceUrl: string
+  sourceUrl: string,
+  sourceContext?: Record<string, string> | null
 ) {
   const now = new Date().toISOString();
   const status = task.waiting_on ? "waiting" : "open";
 
   db.prepare(
-    `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'slack', ?, ?, ?, ?, ?)`
+    `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at, source_context)
+     VALUES (?, ?, ?, ?, ?, ?, 'slack', ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     task.title,
@@ -115,7 +140,8 @@ function storeTask(
     task.due_date || null,
     task.waiting_on || null,
     now,
-    now
+    now,
+    sourceContext ? JSON.stringify(sourceContext) : null
   );
 }
 
@@ -210,12 +236,19 @@ export async function scanSlackMessages(): Promise<{
           // Skip if we already have a task for this message
           if (permalink && taskExistsForUrl(permalink)) continue;
 
+          // Resolve sender name for non-Marcel messages (for context enrichment)
+          let senderName: string | undefined;
+          if (!isFromMarcel && msg.user) {
+            senderName = await resolveUserName(msg.user);
+          }
+
           relevantMessages.push({
             text: msg.text!,
             user: msg.user,
             ts: msg.ts!,
             channel: channel.id,
             permalink,
+            senderName,
           });
         }
       }
@@ -238,16 +271,30 @@ export async function scanSlackMessages(): Promise<{
         continue;
       }
 
-      // Batch messages together for extraction
+      // Batch messages together for extraction, including sender names for context
       const batchText = relevantMessages
-        .map((m, i) => {
+        .map((m) => {
           const fromMarcel = marcelId && m.user === marcelId;
-          const prefix = fromMarcel
-            ? "[Message FROM Marcel]"
-            : `[Message to Marcel in #${channel.name}]`;
+          let prefix: string;
+          if (fromMarcel) {
+            prefix = "[Message FROM Marcel]";
+          } else if (m.senderName) {
+            prefix = `[Message to Marcel from ${m.senderName} in #${channel.name}]`;
+          } else {
+            prefix = `[Message to Marcel in #${channel.name}]`;
+          }
           return `${prefix}\n${m.text}`;
         })
         .join("\n\n---\n\n");
+
+      // Build source context with sender info for the first non-Marcel message
+      const firstSender = relevantMessages.find(
+        (m) => m.senderName && !(marcelId && m.user === marcelId)
+      );
+      const batchSourceContext: Record<string, string> = { channel: channel.name };
+      if (firstSender?.senderName) {
+        batchSourceContext.sender = firstSender.senderName;
+      }
 
       // Extract tasks via Claude
       let tasksCreated = 0;
@@ -265,7 +312,7 @@ export async function scanSlackMessages(): Promise<{
 
             if (sourceUrl && taskExistsForUrl(sourceUrl)) continue;
 
-            storeTask(task, sourceUrl);
+            storeTask(task, sourceUrl, batchSourceContext);
             tasksCreated++;
           }
         } catch (err) {

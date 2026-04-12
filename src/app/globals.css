@@ -181,6 +181,20 @@ body {
   }
 }
 
+/* Action sheet slide-up */
+.action-sheet-enter {
+  animation: actionSheetEnter 0.25s ease forwards;
+}
+
+@keyframes actionSheetEnter {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
 /* Undo toast slide-up */
 .toast-enter {
   animation: toastEnter 0.2s ease forwards;

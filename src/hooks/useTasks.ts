@@ -58,6 +58,32 @@ export function useTasks() {
     [updateTask]
   );
 
+  const snoozeTask = useCallback(
+    async (id: string, options: { hours?: number; until?: string }) => {
+      const result = await api.snoozeTask(id, options);
+      await fetchTasks();
+      return result;
+    },
+    [fetchTasks]
+  );
+
+  const deferTask = useCallback(
+    async (id: string, reviewDate?: string) => {
+      const result = await api.deferTask(id, reviewDate);
+      await fetchTasks();
+      return result;
+    },
+    [fetchTasks]
+  );
+
+  const archiveTask = useCallback(
+    async (id: string) => {
+      await api.deleteTask(id);
+      await fetchTasks();
+    },
+    [fetchTasks]
+  );
+
   return {
     tasks,
     loading,
@@ -66,5 +92,8 @@ export function useTasks() {
     createTask,
     updateTask,
     completeTask,
+    snoozeTask,
+    deferTask,
+    archiveTask,
   };
 }

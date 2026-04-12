@@ -168,6 +168,33 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_onenote_page_id ON onenote_sync_log(page_id);
   `);
 
+  // Migration: add snoozed_until and source_context columns to tasks
+  const taskCols = db
+    .prepare("PRAGMA table_info(tasks)")
+    .all() as Array<{ name: string }>;
+  const taskColNames = taskCols.map((c) => c.name);
+
+  if (!taskColNames.includes("snoozed_until")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN snoozed_until TEXT`);
+    console.log("Migration: added snoozed_until column to tasks");
+  }
+  if (!taskColNames.includes("source_context")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN source_context TEXT`);
+    console.log("Migration: added source_context column to tasks");
+  }
+
+  // Create task_interactions table for behavioral learning
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_interactions (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      details TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_task_interactions_task_id ON task_interactions(task_id);
+  `);
+
   console.log("Database initialized");
 }
 

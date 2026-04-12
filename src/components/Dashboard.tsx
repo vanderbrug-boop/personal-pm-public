@@ -1,20 +1,33 @@
 "use client";
 
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { Header } from "@/components/Header";
 import { ChatPromptBar } from "@/components/ChatPromptBar";
 import { CalendarView } from "@/components/CalendarView";
 import { TaskList } from "@/components/TaskList";
+import { TaskActionSheet } from "@/components/TaskActionSheet";
 import { ChatPanel } from "@/components/ChatPanel";
 import { AddTaskButton } from "@/components/AddTaskButton";
 import { DashboardSkeleton } from "@/components/DashboardSkeleton";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
+import { api } from "@/lib/api";
+import type { ApiTask, ApiBriefing } from "@/lib/api";
 
 export function Dashboard() {
-  const { tasks, loading, error, completeTask, updateTask, createTask, refresh } =
-    useTasks();
+  const {
+    tasks,
+    loading,
+    error,
+    completeTask,
+    updateTask,
+    createTask,
+    snoozeTask,
+    deferTask,
+    archiveTask,
+    refresh,
+  } = useTasks();
   const { events } = useCalendar();
   const { messages, sendMessage, loading: chatLoading } = useChat(refresh);
 
@@ -26,6 +39,16 @@ export function Dashboard() {
   const [filterCategory, setFilterCategory] = useState("all");
   const [showCompleted, setShowCompleted] = useState(false);
 
+  // Action sheet state
+  const [actionSheetTask, setActionSheetTask] = useState<ApiTask | null>(null);
+
+  // AI briefing
+  const [briefing, setBriefing] = useState<ApiBriefing | null>(null);
+
+  // Snoozed tasks count
+  const [snoozedCount, setSnoozedCount] = useState(0);
+  const [snoozedTasks, setSnoozedTasks] = useState<ApiTask[]>([]);
+
   // Undo toast
   const [undoToast, setUndoToast] = useState<{
     id: string;
@@ -33,28 +56,21 @@ export function Dashboard() {
   } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sort tasks by priority then age
-  const priorityOrder: Record<string, number> = {
-    critical: 0,
-    high: 1,
-    medium: 2,
-    low: 3,
-  };
+  // Fetch briefing and snoozed count on mount
+  useEffect(() => {
+    api.getLatestBriefing().then(setBriefing).catch(() => {});
+    api
+      .getSnoozedTasks()
+      .then((t) => {
+        setSnoozedTasks(t);
+        setSnoozedCount(t.length);
+      })
+      .catch(() => {});
+  }, [tasks]); // Refresh when tasks change
 
+  // Tasks arrive pre-sorted by focus score from the API
   const allActiveTasks = useMemo(
-    () =>
-      [...tasks]
-        .filter((t) => t.status !== "done" && t.status !== "archived")
-        .sort((a, b) => {
-          const pDiff =
-            (priorityOrder[a.priority] ?? 3) -
-            (priorityOrder[b.priority] ?? 3);
-          if (pDiff !== 0) return pDiff;
-          return (
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
-        }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => tasks.filter((t) => t.status !== "done" && t.status !== "archived"),
     [tasks]
   );
 
@@ -63,14 +79,12 @@ export function Dashboard() {
     [tasks]
   );
 
-  // Filter active tasks by category
-  const filteredTasks = useMemo(
-    () =>
-      filterCategory === "all"
-        ? allActiveTasks
-        : allActiveTasks.filter((t) => t.category === filterCategory),
-    [allActiveTasks, filterCategory]
-  );
+  // Filter active tasks by category (or show snoozed)
+  const filteredTasks = useMemo(() => {
+    if (filterCategory === "snoozed") return snoozedTasks;
+    if (filterCategory === "all") return allActiveTasks;
+    return allActiveTasks.filter((t) => t.category === filterCategory);
+  }, [allActiveTasks, snoozedTasks, filterCategory]);
 
   const handleComplete = useCallback(
     async (id: string) => {
@@ -107,6 +121,35 @@ export function Dashboard() {
       openChat(`Tell me about "${title}" at ${time}`);
     },
     [openChat]
+  );
+
+  // Action sheet handlers
+  const handleSnooze = useCallback(
+    async (id: string, options: { hours?: number; until?: string }) => {
+      await snoozeTask(id, options);
+    },
+    [snoozeTask]
+  );
+
+  const handleDefer = useCallback(
+    async (id: string) => {
+      await deferTask(id);
+    },
+    [deferTask]
+  );
+
+  const handleWaiting = useCallback(
+    async (id: string, waitingOn: string) => {
+      await updateTask(id, { status: "waiting", waiting_on: waitingOn } as Partial<ApiTask>);
+    },
+    [updateTask]
+  );
+
+  const handleArchive = useCallback(
+    async (id: string) => {
+      await archiveTask(id);
+    },
+    [archiveTask]
   );
 
   if (loading) {
@@ -147,6 +190,9 @@ export function Dashboard() {
         filterCategory={filterCategory}
         onFilterChange={setFilterCategory}
         onComplete={handleComplete}
+        onActionSheet={setActionSheetTask}
+        briefing={briefing}
+        snoozedCount={snoozedCount}
       />
       <ChatPanel
         messages={messages}
@@ -157,6 +203,18 @@ export function Dashboard() {
         prefillMessage={prefillMessage}
       />
       <AddTaskButton onCreate={createTask} hidden={chatExpanded} />
+
+      {/* Task action sheet */}
+      {actionSheetTask && (
+        <TaskActionSheet
+          task={actionSheetTask}
+          onClose={() => setActionSheetTask(null)}
+          onSnooze={handleSnooze}
+          onDefer={handleDefer}
+          onWaiting={handleWaiting}
+          onArchive={handleArchive}
+        />
+      )}
 
       {/* Undo toast */}
       {undoToast && (

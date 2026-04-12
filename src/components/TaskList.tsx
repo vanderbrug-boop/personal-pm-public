@@ -1,4 +1,4 @@
-import type { ApiTask } from "@/lib/api";
+import type { ApiTask, ApiBriefing } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
 import type { LifeArea } from "@/lib/types";
 import { TaskCard } from "./TaskCard";
@@ -11,6 +11,9 @@ interface TaskListProps {
   filterCategory: string;
   onFilterChange: (category: string) => void;
   onComplete?: (id: string) => void;
+  onActionSheet?: (task: ApiTask) => void;
+  briefing?: ApiBriefing | null;
+  snoozedCount?: number;
 }
 
 const FILTER_OPTIONS: Array<{ key: string; label: string }> = [
@@ -19,7 +22,28 @@ const FILTER_OPTIONS: Array<{ key: string; label: string }> = [
   { key: "home", label: "Home" },
   { key: "family", label: "Family" },
   { key: "creative", label: "Creative" },
+  { key: "snoozed", label: "Snoozed" },
 ];
+
+function SectionHeader({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-2 mt-3 mb-1.5">
+      <span
+        className="uppercase tracking-wider font-semibold"
+        style={{ fontSize: 11, color: "var(--text-tertiary)" }}
+      >
+        {label}
+      </span>
+      <div
+        className="flex-1"
+        style={{
+          height: 0.5,
+          backgroundColor: "var(--border-color)",
+        }}
+      />
+    </div>
+  );
+}
 
 export function TaskList({
   tasks,
@@ -29,11 +53,38 @@ export function TaskList({
   filterCategory,
   onFilterChange,
   onComplete,
+  onActionSheet,
+  briefing,
+  snoozedCount = 0,
 }: TaskListProps) {
   const filteredCompleted =
     filterCategory === "all"
       ? completedTasks
       : completedTasks.filter((t) => t.category === filterCategory);
+
+  // Split tasks into sections based on focus briefing and status
+  const focusIds = new Set(briefing?.focus_ids || []);
+  const focusTasks: ApiTask[] = [];
+  const upNextTasks: ApiTask[] = [];
+  const waitingTasks: ApiTask[] = [];
+
+  for (const task of tasks) {
+    if (task.status === "waiting") {
+      waitingTasks.push(task);
+    } else if (focusIds.has(task.id)) {
+      focusTasks.push(task);
+    } else {
+      upNextTasks.push(task);
+    }
+  }
+
+  // If no briefing, use top 3 tasks as focus
+  if (focusTasks.length === 0 && upNextTasks.length > 0) {
+    const topTasks = upNextTasks.splice(0, Math.min(3, upNextTasks.length));
+    focusTasks.push(...topTasks);
+  }
+
+  const totalActive = tasks.filter((t) => t.status !== "waiting").length;
 
   return (
     <section className="px-4 py-2">
@@ -63,14 +114,15 @@ export function TaskList({
       <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2 -mx-4 px-4">
         {FILTER_OPTIONS.map((opt) => {
           const isActive = filterCategory === opt.key;
-          const isCategory = opt.key !== "all";
+          const isCategory = !["all", "snoozed"].includes(opt.key);
           const category = opt.key as LifeArea;
+          const isSnoozed = opt.key === "snoozed";
 
           return (
             <button
               key={opt.key}
               onClick={() => onFilterChange(opt.key)}
-              className="shrink-0 rounded-full px-3 py-1 transition-colors"
+              className="shrink-0 rounded-full px-3 py-1 transition-colors flex items-center gap-1"
               style={{
                 fontSize: 12,
                 fontWeight: isActive ? 600 : 400,
@@ -90,6 +142,22 @@ export function TaskList({
               }}
             >
               {opt.label}
+              {isSnoozed && snoozedCount > 0 && (
+                <span
+                  className="rounded-full px-1.5 py-0.5"
+                  style={{
+                    fontSize: 10,
+                    backgroundColor: isActive
+                      ? "var(--bg-primary)"
+                      : "var(--due-soon-bg)",
+                    color: isActive
+                      ? "var(--text-primary)"
+                      : "var(--due-soon-text)",
+                  }}
+                >
+                  {snoozedCount}
+                </span>
+              )}
             </button>
           );
         })}
@@ -120,25 +188,127 @@ export function TaskList({
           >
             {filterCategory === "all"
               ? "All caught up!"
-              : `Nothing for ${LIFE_AREA_LABELS[filterCategory as LifeArea] || filterCategory}`}
+              : filterCategory === "snoozed"
+                ? "No snoozed tasks"
+                : `Nothing for ${LIFE_AREA_LABELS[filterCategory as LifeArea] || filterCategory}`}
           </span>
           <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
             {filterCategory === "all"
               ? "Your PM agent will surface tasks as they come in"
-              : "Tasks from Slack, email, and OneNote will appear here"}
+              : filterCategory === "snoozed"
+                ? "Snoozed tasks will appear here"
+                : "Tasks from Slack, email, and OneNote will appear here"}
           </span>
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {tasks.map((task, i) => (
+        <div className="flex flex-col">
+          {/* AI reasoning / nudge */}
+          {briefing?.reasoning && filterCategory !== "snoozed" && (
             <div
-              key={task.id}
-              className="card-enter"
-              style={{ animationDelay: `${Math.min(i, 6) * 50}ms` }}
+              className="rounded-[8px] px-3 py-2 mb-2"
+              style={{
+                backgroundColor: "var(--work-bg)",
+                fontSize: 12,
+                color: "var(--work-text)",
+              }}
             >
-              <TaskCard task={task} onComplete={onComplete} />
+              <span className="font-medium">AI Focus: </span>
+              {briefing.reasoning}
+              {briefing.nudge && (
+                <>
+                  <br />
+                  <span className="italic opacity-80">{briefing.nudge}</span>
+                </>
+              )}
             </div>
-          ))}
+          )}
+
+          {/* Focus section */}
+          {focusTasks.length > 0 && filterCategory !== "snoozed" && (
+            <>
+              <SectionHeader label="Focus" />
+              <div className="flex flex-col gap-2">
+                {focusTasks.map((task, i) => (
+                  <div
+                    key={task.id}
+                    className="card-enter"
+                    style={{ animationDelay: `${Math.min(i, 6) * 50}ms` }}
+                  >
+                    <TaskCard
+                      task={task}
+                      onComplete={onComplete}
+                      onActionSheet={onActionSheet}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Up Next section */}
+          {upNextTasks.length > 0 && filterCategory !== "snoozed" && (
+            <>
+              {focusTasks.length > 0 && (
+                <SectionHeader label="Up Next" />
+              )}
+              <div className="flex flex-col gap-2">
+                {upNextTasks.map((task, i) => (
+                  <div
+                    key={task.id}
+                    className="card-enter"
+                    style={{
+                      animationDelay: `${Math.min(i + focusTasks.length, 6) * 50}ms`,
+                    }}
+                  >
+                    <TaskCard
+                      task={task}
+                      onComplete={onComplete}
+                      onActionSheet={onActionSheet}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Waiting section */}
+          {waitingTasks.length > 0 && filterCategory !== "snoozed" && (
+            <>
+              <SectionHeader label="Waiting" />
+              <div className="flex flex-col gap-2">
+                {waitingTasks.map((task, i) => (
+                  <div
+                    key={task.id}
+                    className="card-enter"
+                    style={{
+                      animationDelay: `${Math.min(i + focusTasks.length + upNextTasks.length, 6) * 50}ms`,
+                    }}
+                  >
+                    <TaskCard
+                      task={task}
+                      onComplete={onComplete}
+                      onActionSheet={onActionSheet}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Snoozed view (when filter is "snoozed") */}
+          {filterCategory === "snoozed" && (
+            <div className="flex flex-col gap-2">
+              {tasks.map((task) => (
+                <div key={task.id} className="card-enter">
+                  <TaskCard
+                    task={task}
+                    onComplete={onComplete}
+                    onActionSheet={onActionSheet}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
