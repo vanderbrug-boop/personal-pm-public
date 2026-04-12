@@ -128,6 +128,12 @@ export const api = {
     return request<ApiBriefing | null>("/api/briefings/latest");
   },
 
+  refreshBriefing() {
+    return request<{ refreshed: boolean }>("/api/briefings/refresh", {
+      method: "POST",
+    });
+  },
+
   // Calendar
   getCalendarToday() {
     return request<ApiCalendarEvent[]>("/api/calendar/today");

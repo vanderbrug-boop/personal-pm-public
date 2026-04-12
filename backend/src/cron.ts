@@ -87,8 +87,8 @@ export function startCronJobs() {
     }
   });
 
-  // Curate focus list every 30 minutes during waking hours (7am-10pm PT)
-  cron.schedule("*/30 7-22 * * *", async () => {
+  // Curate focus list every 2 hours during waking hours (7am-10pm PT)
+  cron.schedule("0 7,9,11,13,15,17,19,21 * * *", async () => {
     try {
       const result = await curateFocusList();
       if (result) {
@@ -102,6 +102,6 @@ export function startCronJobs() {
   });
 
   console.log(
-    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 30m waking hours)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 2h waking hours)"
   );
 }

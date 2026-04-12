@@ -56,7 +56,7 @@ export function Dashboard() {
   } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fetch briefing and snoozed count on mount
+  // Fetch briefing and snoozed count on mount and when tasks change
   useEffect(() => {
     api.getLatestBriefing().then(setBriefing).catch(() => {});
     api
@@ -66,7 +66,23 @@ export function Dashboard() {
         setSnoozedCount(t.length);
       })
       .catch(() => {});
-  }, [tasks]); // Refresh when tasks change
+  }, [tasks]);
+
+  // On first load, trigger background curation refresh if stale
+  const hasTriggeredRefresh = useRef(false);
+  useEffect(() => {
+    if (hasTriggeredRefresh.current || loading) return;
+    hasTriggeredRefresh.current = true;
+    api
+      .refreshBriefing()
+      .then((res) => {
+        if (res.refreshed) {
+          // Re-fetch the updated briefing
+          api.getLatestBriefing().then(setBriefing).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [loading]);
 
   // Tasks arrive pre-sorted by focus score from the API
   const allActiveTasks = useMemo(

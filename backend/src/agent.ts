@@ -5,6 +5,7 @@ import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
+import { curateFocusList } from "./services/focus-curator.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -425,6 +426,9 @@ async function executeToolCall(
       try {
         const result = await scanSlackMessages();
         console.log(`Chat agent: triggered Slack scan — ${result.tasksCreated} new tasks`);
+        if (result.tasksCreated > 0) {
+          curateFocusList().catch(() => {}); // Refresh focus in background
+        }
         return JSON.stringify({
           success: true,
           channels_scanned: result.channelsScanned,
@@ -444,6 +448,9 @@ async function executeToolCall(
       try {
         const result = await scanEmails();
         console.log(`Chat agent: triggered email scan — ${result.tasksCreated} new tasks`);
+        if (result.tasksCreated > 0) {
+          curateFocusList().catch(() => {});
+        }
         return JSON.stringify({
           success: true,
           messages_scanned: result.messagesScanned,
@@ -462,6 +469,9 @@ async function executeToolCall(
       try {
         const result = await scanOneNoteForTasks();
         console.log(`Chat agent: triggered OneNote scan — ${result.tasksCreated} new tasks`);
+        if (result.tasksCreated > 0) {
+          curateFocusList().catch(() => {});
+        }
         return JSON.stringify({
           success: true,
           pages_scanned: result.pagesScanned,

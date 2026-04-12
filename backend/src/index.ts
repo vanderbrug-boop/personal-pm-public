@@ -10,6 +10,7 @@ import authRoutes from "./routes/auth.js";
 import slackRoutes from "./routes/slack.js";
 import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
+import { curateFocusList } from "./services/focus-curator.js";
 
 // Validate required environment variables
 const required = ["ANTHROPIC_API_KEY"];
@@ -73,6 +74,26 @@ app.get("/api/briefings/latest", (c) => {
     });
   } catch {
     return c.json({ id: row.id, content: row.content, generated_at: row.generated_at });
+  }
+});
+
+// POST /api/briefings/refresh — trigger on-demand curation if stale (>30 min old)
+app.post("/api/briefings/refresh", async (c) => {
+  const latest = db
+    .prepare("SELECT generated_at FROM briefings ORDER BY generated_at DESC LIMIT 1")
+    .get() as { generated_at: string } | undefined;
+
+  const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  if (latest && latest.generated_at > thirtyMinAgo) {
+    return c.json({ refreshed: false, reason: "Recent curation exists" });
+  }
+
+  try {
+    const result = await curateFocusList();
+    return c.json({ refreshed: true, focus_ids: result?.focus_ids || [] });
+  } catch (err) {
+    console.error("On-demand curation failed:", err);
+    return c.json({ refreshed: false, error: "Curation failed" }, 500);
   }
 });
 
