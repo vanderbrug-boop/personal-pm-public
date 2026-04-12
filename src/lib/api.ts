@@ -194,6 +194,27 @@ export const api = {
     return request<ApiCalendarEvent[]>("/api/calendar/today");
   },
 
+  getCalendarPreferences() {
+    return request<
+      Array<{
+        calendar_id: string;
+        calendar_name: string;
+        provider: string;
+        visible: boolean;
+      }>
+    >("/api/calendar/preferences");
+  },
+
+  setCalendarVisibility(calendarId: string, visible: boolean) {
+    return request<{ success: boolean }>(
+      `/api/calendar/preferences/${encodeURIComponent(calendarId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ visible }),
+      }
+    );
+  },
+
   // Chat
   sendMessage(message: string) {
     return request<{ response: string }>("/api/chat", {

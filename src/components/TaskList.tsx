@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ApiTask, ApiBriefing } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
 import type { LifeArea } from "@/lib/types";
@@ -16,12 +17,15 @@ interface TaskListProps {
   snoozedCount?: number;
 }
 
-const FILTER_OPTIONS: Array<{ key: string; label: string }> = [
+const PRIMARY_FILTERS: Array<{ key: string; label: string }> = [
   { key: "all", label: "All" },
   { key: "work", label: "AcuraStem" },
   { key: "home", label: "Home" },
   { key: "family", label: "Family" },
   { key: "creative", label: "Creative" },
+];
+
+const MORE_FILTERS: Array<{ key: string; label: string }> = [
   { key: "snoozed", label: "Snoozed" },
 ];
 
@@ -86,6 +90,61 @@ export function TaskList({
 
   const totalActive = tasks.filter((t) => t.status !== "waiting").length;
 
+  // Track whether "More" is expanded
+  const [showMore, setShowMore] = useState(false);
+  // If a "more" filter is active, always show the expanded row
+  const isMoreFilterActive = MORE_FILTERS.some((f) => f.key === filterCategory);
+
+  function renderFilterButton(opt: { key: string; label: string }) {
+    const isActive = filterCategory === opt.key;
+    const isCategory = !["all", "snoozed"].includes(opt.key);
+    const category = opt.key as LifeArea;
+    const isSnoozed = opt.key === "snoozed";
+
+    return (
+      <button
+        key={opt.key}
+        onClick={() => onFilterChange(opt.key)}
+        className="shrink-0 rounded-full px-3 py-1 transition-colors flex items-center gap-1"
+        style={{
+          fontSize: 12,
+          fontWeight: isActive ? 600 : 400,
+          backgroundColor: isActive && isCategory
+            ? `var(--${category}-bg)`
+            : isActive
+              ? "var(--text-primary)"
+              : "var(--bg-tertiary)",
+          color: isActive && isCategory
+            ? `var(--${category}-text)`
+            : isActive
+              ? "var(--bg-primary)"
+              : "var(--text-secondary)",
+          border: isActive && isCategory
+            ? `1px solid var(--${category}-border)`
+            : "1px solid transparent",
+        }}
+      >
+        {opt.label}
+        {isSnoozed && snoozedCount > 0 && (
+          <span
+            className="rounded-full px-1.5 py-0.5"
+            style={{
+              fontSize: 10,
+              backgroundColor: isActive
+                ? "var(--bg-primary)"
+                : "var(--due-soon-bg)",
+              color: isActive
+                ? "var(--text-primary)"
+                : "var(--due-soon-text)",
+            }}
+          >
+            {snoozedCount}
+          </span>
+        )}
+      </button>
+    );
+  }
+
   return (
     <section className="px-4 py-2">
       {/* Section header with count */}
@@ -110,58 +169,50 @@ export function TaskList({
         )}
       </div>
 
-      {/* Filter chips */}
-      <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2 -mx-4 px-4">
-        {FILTER_OPTIONS.map((opt) => {
-          const isActive = filterCategory === opt.key;
-          const isCategory = !["all", "snoozed"].includes(opt.key);
-          const category = opt.key as LifeArea;
-          const isSnoozed = opt.key === "snoozed";
-
-          return (
-            <button
-              key={opt.key}
-              onClick={() => onFilterChange(opt.key)}
-              className="shrink-0 rounded-full px-3 py-1 transition-colors flex items-center gap-1"
-              style={{
-                fontSize: 12,
-                fontWeight: isActive ? 600 : 400,
-                backgroundColor: isActive && isCategory
-                  ? `var(--${category}-bg)`
-                  : isActive
-                    ? "var(--text-primary)"
-                    : "var(--bg-tertiary)",
-                color: isActive && isCategory
-                  ? `var(--${category}-text)`
-                  : isActive
-                    ? "var(--bg-primary)"
-                    : "var(--text-secondary)",
-                border: isActive && isCategory
-                  ? `1px solid var(--${category}-border)`
-                  : "1px solid transparent",
-              }}
-            >
-              {opt.label}
-              {isSnoozed && snoozedCount > 0 && (
-                <span
-                  className="rounded-full px-1.5 py-0.5"
-                  style={{
-                    fontSize: 10,
-                    backgroundColor: isActive
-                      ? "var(--bg-primary)"
-                      : "var(--due-soon-bg)",
-                    color: isActive
-                      ? "var(--text-primary)"
-                      : "var(--due-soon-text)",
-                  }}
-                >
-                  {snoozedCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Primary filter chips */}
+      <div className="flex gap-2 pb-2 -mx-4 px-4">
+        {PRIMARY_FILTERS.map(renderFilterButton)}
+        {/* More button */}
+        <button
+          onClick={() => setShowMore((p) => !p)}
+          className="shrink-0 rounded-full px-3 py-1 transition-colors flex items-center gap-1"
+          style={{
+            fontSize: 12,
+            fontWeight: showMore || isMoreFilterActive ? 600 : 400,
+            backgroundColor: isMoreFilterActive
+              ? "var(--text-primary)"
+              : "var(--bg-tertiary)",
+            color: isMoreFilterActive
+              ? "var(--bg-primary)"
+              : "var(--text-secondary)",
+            border: "1px solid transparent",
+          }}
+        >
+          More
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            style={{
+              transform: showMore || isMoreFilterActive ? "rotate(180deg)" : "rotate(0deg)",
+              transition: "transform 0.2s",
+            }}
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
       </div>
+
+      {/* Expanded "More" filters */}
+      {(showMore || isMoreFilterActive) && (
+        <div className="flex gap-2 pb-2 -mx-4 px-4">
+          {MORE_FILTERS.map(renderFilterButton)}
+        </div>
+      )}
 
       {/* Task list or empty state */}
       {tasks.length === 0 ? (

@@ -32,7 +32,7 @@ export function Dashboard() {
     archiveTask,
     refresh,
   } = useTasks();
-  const { events } = useCalendar();
+  const { events, refresh: refreshCalendar } = useCalendar();
   const { messages, sendMessage, loading: chatLoading } = useChat(refresh);
 
   // Chat state (lifted from ChatPanel)
@@ -278,7 +278,7 @@ export function Dashboard() {
       )}
 
       {/* Settings panel */}
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} onCalendarChanged={refreshCalendar} />
 
       {/* Undo toast */}
       {undoToast && (

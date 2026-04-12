@@ -236,6 +236,17 @@ export function initDb() {
     console.log("Migration: added type column to briefings");
   }
 
+  // Calendar preferences table — which calendars to show/hide
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS calendar_preferences (
+      calendar_id TEXT PRIMARY KEY,
+      calendar_name TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      visible INTEGER DEFAULT 1,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+  `);
+
   console.log("Database initialized");
 }
 

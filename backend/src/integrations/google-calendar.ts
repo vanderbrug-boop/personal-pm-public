@@ -199,12 +199,29 @@ export async function syncCalendar(): Promise<{
       synced_at = excluded.synced_at
   `);
 
+  // Register all calendars in preferences (upsert name, don't change visibility)
+  const upsertPrefStmt = db.prepare(`
+    INSERT INTO calendar_preferences (calendar_id, calendar_name, provider, visible)
+    VALUES (?, ?, 'google', 1)
+    ON CONFLICT(calendar_id) DO UPDATE SET calendar_name = excluded.calendar_name
+  `);
+  for (const cal of calendars) {
+    if (cal.id && cal.summary) {
+      upsertPrefStmt.run(cal.id, cal.summary);
+    }
+  }
+
+  // Get hidden calendar IDs
+  const hiddenCalendars = new Set(
+    (db.prepare("SELECT calendar_id FROM calendar_preferences WHERE visible = 0 AND provider = 'google'").all() as Array<{ calendar_id: string }>)
+      .map((r) => r.calendar_id)
+  );
+
   for (const cal of calendars) {
     if (!cal.id) continue;
 
-    // Skip known duplicate/noise calendars
-    const calName = (cal.summary || "").toLowerCase();
-    if (calName === "birthdays" || calName === "contacts") continue;
+    // Skip calendars the user has hidden
+    if (hiddenCalendars.has(cal.id)) continue;
 
     try {
       const events = await calendarApi.events.list({

@@ -328,6 +328,19 @@ export async function scanEmails(): Promise<{
 // ---- Work Calendar Sync ----
 
 export async function syncWorkCalendar(): Promise<{ synced: number }> {
+  // Register Microsoft calendar in preferences
+  db.prepare(`
+    INSERT INTO calendar_preferences (calendar_id, calendar_name, provider, visible)
+    VALUES ('microsoft-primary', 'Outlook Calendar', 'microsoft', 1)
+    ON CONFLICT(calendar_id) DO UPDATE SET calendar_name = excluded.calendar_name
+  `).run();
+
+  // Check if user has hidden the Microsoft calendar
+  const pref = db.prepare("SELECT visible FROM calendar_preferences WHERE calendar_id = 'microsoft-primary'").get() as { visible: number } | undefined;
+  if (pref && pref.visible === 0) {
+    return { synced: 0 };
+  }
+
   const now = new Date();
   const startOfDay = new Date(
     now.getFullYear(),

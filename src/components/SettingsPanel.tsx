@@ -16,9 +16,17 @@ interface StatusData {
   pushSubscriptions: number;
 }
 
+interface CalendarPref {
+  calendar_id: string;
+  calendar_name: string;
+  provider: string;
+  visible: boolean;
+}
+
 interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  onCalendarChanged?: () => void;
 }
 
 function formatTimeAgo(isoString: string | null | undefined): string {
@@ -32,15 +40,20 @@ function formatTimeAgo(isoString: string | null | undefined): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
+export function SettingsPanel({ open, onClose, onCalendarChanged }: SettingsPanelProps) {
   const [status, setStatus] = useState<StatusData | null>(null);
+  const [calPrefs, setCalPrefs] = useState<CalendarPref[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const fetchStatus = useCallback(async () => {
     try {
-      const data = await api.getStatus();
+      const [data, prefs] = await Promise.all([
+        api.getStatus(),
+        api.getCalendarPreferences(),
+      ]);
       setStatus(data);
+      setCalPrefs(prefs);
     } catch {
       // silently fail
     } finally {
@@ -60,6 +73,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
     try {
       await api.triggerSync();
       await fetchStatus();
+      onCalendarChanged?.();
     } catch {
       // silently fail
     } finally {
@@ -67,7 +81,32 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
     }
   };
 
+  const toggleCalendar = async (calId: string, currentVisible: boolean) => {
+    const newVisible = !currentVisible;
+    // Optimistic update
+    setCalPrefs((prev) =>
+      prev.map((p) =>
+        p.calendar_id === calId ? { ...p, visible: newVisible } : p
+      )
+    );
+    try {
+      await api.setCalendarVisibility(calId, newVisible);
+      onCalendarChanged?.();
+    } catch {
+      // Revert on error
+      setCalPrefs((prev) =>
+        prev.map((p) =>
+          p.calendar_id === calId ? { ...p, visible: currentVisible } : p
+        )
+      );
+    }
+  };
+
   if (!open) return null;
+
+  // Group calendars by provider
+  const googleCals = calPrefs.filter((p) => p.provider === "google");
+  const msCals = calPrefs.filter((p) => p.provider === "microsoft");
 
   return (
     <>
@@ -162,6 +201,58 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             {syncing ? "Syncing..." : "Sync now"}
           </button>
 
+          {/* Calendar Preferences */}
+          {calPrefs.length > 0 && (
+            <div className="mt-5">
+              <h3
+                className="uppercase tracking-wider font-semibold mb-3"
+                style={{ fontSize: 10, color: "var(--text-tertiary)" }}
+              >
+                Calendars
+              </h3>
+
+              {googleCals.length > 0 && (
+                <>
+                  <p
+                    className="font-medium mb-1.5"
+                    style={{ fontSize: 12, color: "var(--text-secondary)" }}
+                  >
+                    Google
+                  </p>
+                  <div className="space-y-0.5 mb-3">
+                    {googleCals.map((cal) => (
+                      <CalendarToggle
+                        key={cal.calendar_id}
+                        cal={cal}
+                        onToggle={toggleCalendar}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {msCals.length > 0 && (
+                <>
+                  <p
+                    className="font-medium mb-1.5"
+                    style={{ fontSize: 12, color: "var(--text-secondary)" }}
+                  >
+                    Microsoft
+                  </p>
+                  <div className="space-y-0.5">
+                    {msCals.map((cal) => (
+                      <CalendarToggle
+                        key={cal.calendar_id}
+                        cal={cal}
+                        onToggle={toggleCalendar}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Push status */}
           {status && (
             <div className="mt-5">
@@ -198,6 +289,50 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
   );
 }
 
+function CalendarToggle({
+  cal,
+  onToggle,
+}: {
+  cal: CalendarPref;
+  onToggle: (calId: string, currentVisible: boolean) => void;
+}) {
+  return (
+    <button
+      onClick={() => onToggle(cal.calendar_id, cal.visible)}
+      className="w-full flex items-center gap-3 py-2 px-1 transition-colors active:bg-[var(--bg-tertiary)] rounded-[6px]"
+    >
+      {/* Toggle */}
+      <div
+        className="shrink-0 rounded-full transition-colors"
+        style={{
+          width: 36,
+          height: 20,
+          padding: 2,
+          backgroundColor: cal.visible ? "#22c55e" : "var(--border-color)",
+        }}
+      >
+        <div
+          className="rounded-full bg-white transition-transform"
+          style={{
+            width: 16,
+            height: 16,
+            transform: cal.visible ? "translateX(16px)" : "translateX(0)",
+          }}
+        />
+      </div>
+      <span
+        className="flex-1 text-left truncate"
+        style={{
+          fontSize: 13,
+          color: cal.visible ? "var(--text-primary)" : "var(--text-tertiary)",
+        }}
+      >
+        {cal.calendar_name}
+      </span>
+    </button>
+  );
+}
+
 function IntegrationRow({
   name,
   info,
@@ -205,10 +340,8 @@ function IntegrationRow({
   name: string;
   info: IntegrationInfo;
 }) {
-  // Determine the best "last synced" time
   const lastSynced = info.lastSync || info.lastCalSync || info.lastEmailSync;
 
-  // Icons per integration
   const icons: Record<string, string> = {
     google: "G",
     microsoft: "M",
@@ -230,7 +363,6 @@ function IntegrationRow({
       className="flex items-center gap-3 py-2.5 px-1"
       style={{ borderBottom: "0.5px solid var(--border-color)" }}
     >
-      {/* Icon */}
       <div
         className="flex items-center justify-center rounded-[6px] font-semibold shrink-0"
         style={{
@@ -243,8 +375,6 @@ function IntegrationRow({
       >
         {icons[name] || "?"}
       </div>
-
-      {/* Label + sync time */}
       <div className="flex-1 min-w-0">
         <div
           className="font-medium truncate"
@@ -256,8 +386,6 @@ function IntegrationRow({
           {info.connected ? `Synced ${formatTimeAgo(lastSynced)}` : "Not connected"}
         </div>
       </div>
-
-      {/* Status dot */}
       <span
         className="inline-block rounded-full shrink-0"
         style={{
