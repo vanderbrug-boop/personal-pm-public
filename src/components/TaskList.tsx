@@ -294,10 +294,58 @@ export function TaskList({
             </>
           )}
 
+          {/* Waiting on — compact delegation summary */}
+          {waitingTasks.length > 0 && filterCategory !== "snoozed" && (
+            <>
+              <SectionHeader label="Waiting on" />
+              <div
+                className="rounded-[8px] border-thin px-3 py-2 mb-1 flex flex-col gap-1.5"
+                style={{ backgroundColor: "var(--bg-secondary)" }}
+              >
+                {waitingTasks.slice(0, 3).map((task) => {
+                  const ageDays = Math.floor(
+                    (Date.now() - new Date(task.created_at).getTime()) / (1000 * 60 * 60 * 24)
+                  );
+                  return (
+                    <div
+                      key={task.id}
+                      className="flex items-center gap-2 cursor-pointer active:opacity-70"
+                      onClick={() => onActionSheet?.(task)}
+                    >
+                      <span
+                        className="font-medium shrink-0"
+                        style={{ fontSize: 12, color: "var(--due-soon-text)" }}
+                      >
+                        {task.waiting_on || "Someone"}
+                      </span>
+                      <span
+                        className="truncate"
+                        style={{ fontSize: 12, color: "var(--text-secondary)" }}
+                      >
+                        — {task.title}
+                      </span>
+                      <span
+                        className="shrink-0 ml-auto"
+                        style={{ fontSize: 11, color: "var(--text-tertiary)" }}
+                      >
+                        {ageDays}d
+                      </span>
+                    </div>
+                  );
+                })}
+                {waitingTasks.length > 3 && (
+                  <span style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
+                    +{waitingTasks.length - 3} more
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+
           {/* Up Next section */}
           {upNextTasks.length > 0 && filterCategory !== "snoozed" && (
             <>
-              {focusTasks.length > 0 && (
+              {(focusTasks.length > 0 || waitingTasks.length > 0) && (
                 <SectionHeader label="Up Next" />
               )}
               <div className="flex flex-col gap-2">
@@ -307,30 +355,6 @@ export function TaskList({
                     className="card-enter"
                     style={{
                       animationDelay: `${Math.min(i + focusTasks.length, 6) * 50}ms`,
-                    }}
-                  >
-                    <TaskCard
-                      task={task}
-                      onComplete={onComplete}
-                      onActionSheet={onActionSheet}
-                    />
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {/* Waiting section */}
-          {waitingTasks.length > 0 && filterCategory !== "snoozed" && (
-            <>
-              <SectionHeader label="Waiting" />
-              <div className="flex flex-col gap-2">
-                {waitingTasks.map((task, i) => (
-                  <div
-                    key={task.id}
-                    className="card-enter"
-                    style={{
-                      animationDelay: `${Math.min(i + focusTasks.length + upNextTasks.length, 6) * 50}ms`,
                     }}
                   >
                     <TaskCard
