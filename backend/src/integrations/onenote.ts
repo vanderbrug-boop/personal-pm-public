@@ -389,13 +389,21 @@ export async function scanOneNoteForTasks(): Promise<{
           try {
             const extracted = await extractTasks(batchText, "onenote");
 
+            // If the section is "Waiting For", force all tasks to waiting status
+            const isWaitingForSection =
+              section.displayName.toLowerCase() === "waiting for";
+
             for (const task of extracted) {
               const sourceUrl = `onenote://${page.id}`;
 
               if (taskExistsForUrl(sourceUrl)) continue;
 
               const now = new Date().toISOString();
-              const status = task.waiting_on ? "waiting" : "open";
+              const waitingOn = isWaitingForSection
+                ? task.waiting_on || "Someone"
+                : task.waiting_on || null;
+              const status =
+                isWaitingForSection || task.waiting_on ? "waiting" : "open";
 
               db.prepare(
                 `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
@@ -409,7 +417,7 @@ export async function scanOneNoteForTasks(): Promise<{
                 status,
                 sourceUrl,
                 task.due_date || null,
-                task.waiting_on || null,
+                waitingOn,
                 now,
                 now
               );
