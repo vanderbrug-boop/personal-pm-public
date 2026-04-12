@@ -9,11 +9,14 @@ import { TaskActionSheet } from "@/components/TaskActionSheet";
 import { ChatPanel } from "@/components/ChatPanel";
 import { AddTaskButton } from "@/components/AddTaskButton";
 import { DashboardSkeleton } from "@/components/DashboardSkeleton";
+import { NotificationCard } from "@/components/NotificationCard";
+import { MorningBriefingCard } from "@/components/MorningBriefingCard";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { api } from "@/lib/api";
-import type { ApiTask, ApiBriefing } from "@/lib/api";
+import type { ApiTask, ApiBriefing, ApiMorningBriefing } from "@/lib/api";
 
 export function Dashboard() {
   const {
@@ -44,6 +47,10 @@ export function Dashboard() {
 
   // AI briefing
   const [briefing, setBriefing] = useState<ApiBriefing | null>(null);
+  const [morningBriefing, setMorningBriefing] = useState<ApiMorningBriefing | null>(null);
+
+  // Push notifications
+  const pushNotifications = usePushNotifications();
 
   // Snoozed tasks count
   const [snoozedCount, setSnoozedCount] = useState(0);
@@ -56,9 +63,22 @@ export function Dashboard() {
   } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fetch briefing and snoozed count on mount and when tasks change
+  // Fetch briefing, morning briefing, and snoozed count on mount and when tasks change
   useEffect(() => {
     api.getLatestBriefing().then(setBriefing).catch(() => {});
+    api
+      .getLatestMorningBriefing()
+      .then((mb) => {
+        // Only show morning briefing if generated today and not acknowledged
+        if (mb && !mb.acknowledged) {
+          const today = new Date().toISOString().split("T")[0];
+          const generatedDate = mb.generated_at?.split("T")[0];
+          if (generatedDate === today) {
+            setMorningBriefing(mb);
+          }
+        }
+      })
+      .catch(() => {});
     api
       .getSnoozedTasks()
       .then((t) => {
@@ -168,6 +188,12 @@ export function Dashboard() {
     [archiveTask]
   );
 
+  const handleAcknowledgeMorningBriefing = useCallback(async () => {
+    if (!morningBriefing) return;
+    await api.acknowledgeBriefing(morningBriefing.id);
+    setMorningBriefing(null);
+  }, [morningBriefing]);
+
   if (loading) {
     return <DashboardSkeleton />;
   }
@@ -196,6 +222,21 @@ export function Dashboard() {
   return (
     <div className="flex flex-col pb-20">
       <Header taskCount={allActiveTasks.length} />
+      <NotificationCard
+        isSupported={pushNotifications.isSupported}
+        isStandalone={pushNotifications.isStandalone}
+        isSubscribed={pushNotifications.isSubscribed}
+        dismissed={pushNotifications.dismissed}
+        permission={pushNotifications.permission}
+        onEnable={pushNotifications.subscribe}
+        onDismiss={pushNotifications.dismiss}
+      />
+      {morningBriefing && (
+        <MorningBriefingCard
+          briefing={morningBriefing}
+          onAcknowledge={handleAcknowledgeMorningBriefing}
+        />
+      )}
       <ChatPromptBar onTap={() => openChat()} />
       <CalendarView events={events} onEventTap={handleEventTap} />
       <TaskList

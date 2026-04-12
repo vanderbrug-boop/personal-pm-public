@@ -195,6 +195,34 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_task_interactions_task_id ON task_interactions(task_id);
   `);
 
+  // Push notifications tables
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_log (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      reference_id TEXT,
+      sent_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_notification_log_ref ON notification_log(type, reference_id);
+  `);
+
+  // Migration: add type column to briefings
+  const briefingCols = db
+    .prepare("PRAGMA table_info(briefings)")
+    .all() as Array<{ name: string }>;
+  if (!briefingCols.map((c) => c.name).includes("type")) {
+    db.exec(`ALTER TABLE briefings ADD COLUMN type TEXT DEFAULT 'focus'`);
+    console.log("Migration: added type column to briefings");
+  }
+
   console.log("Database initialized");
 }
 

@@ -40,11 +40,25 @@ export interface ApiTask {
 
 export interface ApiBriefing {
   id: string;
+  type?: string;
   focus_ids: string[];
   reasoning: string;
   nudge: string | null;
   generated_at: string;
   acknowledged: boolean;
+}
+
+export interface ApiMorningBriefing extends ApiBriefing {
+  type: "morning";
+  greeting: string;
+  calendar_summary: string | null;
+  overdue_count: number;
+  delegation_followups: Array<{
+    task_id: string;
+    title: string;
+    waiting_on: string;
+    days_waiting: number;
+  }>;
 }
 
 export interface ApiCalendarEvent {
@@ -128,9 +142,41 @@ export const api = {
     return request<ApiBriefing | null>("/api/briefings/latest");
   },
 
+  getLatestMorningBriefing() {
+    return request<ApiMorningBriefing | null>("/api/briefings/latest?type=morning");
+  },
+
   refreshBriefing() {
     return request<{ refreshed: boolean }>("/api/briefings/refresh", {
       method: "POST",
+    });
+  },
+
+  acknowledgeBriefing(id: string) {
+    return request<{ success: boolean }>(`/api/briefings/${id}/acknowledge`, {
+      method: "POST",
+    });
+  },
+
+  // Push notifications
+  getVapidKey() {
+    return request<{ key: string }>("/api/push/vapid-key");
+  },
+
+  subscribePush(subscription: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }) {
+    return request<{ success: boolean }>("/api/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(subscription),
+    });
+  },
+
+  unsubscribePush(endpoint: string) {
+    return request<{ success: boolean }>("/api/push/unsubscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
     });
   },
 

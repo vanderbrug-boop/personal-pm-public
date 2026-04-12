@@ -17,6 +17,9 @@ import {
   scanOneNoteForTasks,
 } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
+import { generateMorningBriefing } from "./services/morning-briefing.js";
+import { sendPushToAll, logNotification, wasNotificationSent } from "./services/push.js";
+import db from "./db.js";
 
 export function startCronJobs() {
   // Sync Google Calendar every 15 minutes
@@ -88,6 +91,7 @@ export function startCronJobs() {
   });
 
   // Curate focus list every 2 hours during waking hours (7am-10pm PT)
+  // Also checks for overdue tasks and stale delegations to send push alerts
   cron.schedule("0 7,9,11,13,15,17,19,21 * * *", async () => {
     try {
       const result = await curateFocusList();
@@ -99,9 +103,99 @@ export function startCronJobs() {
     } catch (err) {
       console.error("[cron] Focus curation failed:", err);
     }
+
+    // Send overdue task alerts (max 3 per cycle)
+    try {
+      const today = new Date().toISOString().split("T")[0];
+      const overdueTasks = db
+        .prepare(
+          `SELECT id, title FROM tasks
+           WHERE status NOT IN ('done', 'archived')
+           AND due_date IS NOT NULL AND due_date < ?
+           AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))
+           LIMIT 5`
+        )
+        .all(today) as Array<{ id: string; title: string }>;
+
+      let overdueAlertsSent = 0;
+      for (const task of overdueTasks) {
+        if (overdueAlertsSent >= 3) break;
+        if (wasNotificationSent("overdue", task.id)) continue;
+
+        await sendPushToAll({
+          title: "Task overdue",
+          body: task.title,
+          url: "/",
+          tag: `overdue-${task.id}`,
+        });
+        logNotification("overdue", task.id);
+        overdueAlertsSent++;
+      }
+      if (overdueAlertsSent > 0) {
+        console.log(`[cron] Sent ${overdueAlertsSent} overdue alerts`);
+      }
+    } catch (err) {
+      console.error("[cron] Overdue alerts failed:", err);
+    }
+
+    // Send delegation follow-up reminders (max 2 per cycle)
+    try {
+      const staleDelegations = db
+        .prepare(
+          `SELECT id, title, waiting_on,
+            CAST((julianday('now') - julianday(updated_at)) AS INTEGER) as days_waiting
+           FROM tasks
+           WHERE status = 'waiting' AND waiting_on IS NOT NULL
+           AND (julianday('now') - julianday(updated_at)) >= 7
+           ORDER BY days_waiting DESC
+           LIMIT 4`
+        )
+        .all() as Array<{
+        id: string;
+        title: string;
+        waiting_on: string;
+        days_waiting: number;
+      }>;
+
+      let followupsSent = 0;
+      for (const task of staleDelegations) {
+        if (followupsSent >= 2) break;
+        if (wasNotificationSent("followup", task.id)) continue;
+
+        await sendPushToAll({
+          title: "Follow up needed",
+          body: `You asked ${task.waiting_on} for "${task.title}" ${task.days_waiting} days ago`,
+          url: "/",
+          tag: `followup-${task.id}`,
+        });
+        logNotification("followup", task.id);
+        followupsSent++;
+      }
+      if (followupsSent > 0) {
+        console.log(`[cron] Sent ${followupsSent} follow-up reminders`);
+      }
+    } catch (err) {
+      console.error("[cron] Follow-up reminders failed:", err);
+    }
   });
 
+  // Morning briefing at 6:30 AM PT daily
+  cron.schedule(
+    "30 6 * * *",
+    async () => {
+      try {
+        const result = await generateMorningBriefing();
+        if (result) {
+          console.log(`[cron] Morning briefing generated and sent`);
+        }
+      } catch (err) {
+        console.error("[cron] Morning briefing failed:", err);
+      }
+    },
+    { timezone: "America/Los_Angeles" }
+  );
+
   console.log(
-    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 2h waking hours)"
+    "Cron jobs started (google cal: 15m, ms cal: 15m, slack: 30m, email: 30m work hours, onenote: 30m, focus: 2h waking hours, morning briefing: 6:30am PT)"
   );
 }

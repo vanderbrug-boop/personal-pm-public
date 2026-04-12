@@ -11,6 +11,7 @@ import slackRoutes from "./routes/slack.js";
 import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
+import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
 
 // Validate required environment variables
 const required = ["ANTHROPIC_API_KEY"];
@@ -54,12 +55,12 @@ app.route("/api/chat", chatRoutes);
 
 // Briefings API
 app.get("/api/briefings/latest", (c) => {
-  const row = db
-    .prepare(
-      "SELECT id, content, generated_at, acknowledged FROM briefings ORDER BY generated_at DESC LIMIT 1"
-    )
-    .get() as
-    | { id: string; content: string; generated_at: string; acknowledged: number }
+  const type = c.req.query("type");
+  const query = type
+    ? "SELECT id, type, content, generated_at, acknowledged FROM briefings WHERE type = ? ORDER BY generated_at DESC LIMIT 1"
+    : "SELECT id, type, content, generated_at, acknowledged FROM briefings ORDER BY generated_at DESC LIMIT 1";
+  const row = (type ? db.prepare(query).get(type) : db.prepare(query).get()) as
+    | { id: string; type: string; content: string; generated_at: string; acknowledged: number }
     | undefined;
 
   if (!row) return c.json(null);
@@ -68,19 +69,26 @@ app.get("/api/briefings/latest", (c) => {
     const parsed = JSON.parse(row.content);
     return c.json({
       id: row.id,
+      type: row.type || "focus",
       ...parsed,
       generated_at: row.generated_at,
       acknowledged: !!row.acknowledged,
     });
   } catch {
-    return c.json({ id: row.id, content: row.content, generated_at: row.generated_at });
+    return c.json({ id: row.id, type: row.type, content: row.content, generated_at: row.generated_at });
   }
+});
+
+app.post("/api/briefings/:id/acknowledge", (c) => {
+  const { id } = c.req.param();
+  db.prepare("UPDATE briefings SET acknowledged = 1 WHERE id = ?").run(id);
+  return c.json({ success: true });
 });
 
 // POST /api/briefings/refresh — trigger on-demand curation if stale (>30 min old)
 app.post("/api/briefings/refresh", async (c) => {
   const latest = db
-    .prepare("SELECT generated_at FROM briefings ORDER BY generated_at DESC LIMIT 1")
+    .prepare("SELECT generated_at FROM briefings WHERE type = 'focus' ORDER BY generated_at DESC LIMIT 1")
     .get() as { generated_at: string } | undefined;
 
   const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
@@ -97,8 +105,39 @@ app.post("/api/briefings/refresh", async (c) => {
   }
 });
 
-// Initialize database, start cron jobs, and start server
+// Push notification API
+app.get("/api/push/vapid-key", (c) => {
+  return c.json({ key: getVapidPublicKey() });
+});
+
+app.post("/api/push/subscribe", async (c) => {
+  const body = await c.req.json<{
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }>();
+
+  if (!body.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
+    return c.json({ error: "Missing subscription fields" }, 400);
+  }
+
+  saveSubscription(body.endpoint, body.keys.p256dh, body.keys.auth);
+  console.log(`[push] New subscription: ${body.endpoint.slice(0, 50)}...`);
+  return c.json({ success: true });
+});
+
+app.delete("/api/push/unsubscribe", async (c) => {
+  const body = await c.req.json<{ endpoint: string }>();
+  if (!body.endpoint) {
+    return c.json({ error: "Missing endpoint" }, 400);
+  }
+
+  removeSubscription(body.endpoint);
+  return c.json({ success: true });
+});
+
+// Initialize database, push notifications, start cron jobs, and start server
 initDb();
+initPush();
 startCronJobs();
 
 const port = parseInt(process.env.PORT || "3001", 10);
