@@ -11,6 +11,15 @@ interface TaskCardProps {
   onActionSheet?: (task: ApiTask) => void;
 }
 
+const SOURCE_ICONS: Record<string, { label: string; icon: string }> = {
+  slack: { label: "Slack", icon: "💬" },
+  email: { label: "Email", icon: "✉️" },
+  onenote: { label: "OneNote", icon: "📓" },
+  calendar: { label: "Calendar", icon: "📅" },
+  agent: { label: "Agent", icon: "🤖" },
+  // manual has no icon — user created it themselves
+};
+
 function getUrgency(task: ApiTask): "overdue" | "dueSoon" | "onTrack" {
   const now = new Date();
   const threeDays = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
@@ -312,6 +321,21 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
             >
               {formatAgeBadge(task)}
             </span>
+
+            {SOURCE_ICONS[task.source] && (
+              <span
+                className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5"
+                style={{
+                  fontSize: 11,
+                  backgroundColor: "var(--bg-tertiary)",
+                  color: "var(--text-tertiary)",
+                }}
+                title={`From ${SOURCE_ICONS[task.source].label}`}
+              >
+                <span style={{ fontSize: 10 }}>{SOURCE_ICONS[task.source].icon}</span>
+                {SOURCE_ICONS[task.source].label}
+              </span>
+            )}
 
             {task.status === "waiting" && task.waiting_on && (
               <span
