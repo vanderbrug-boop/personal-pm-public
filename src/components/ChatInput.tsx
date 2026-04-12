@@ -19,13 +19,18 @@ export function ChatInput({
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Auto-focus when requested (e.g. when chat panel opens from prompt bar)
+  // Select all text if prefilled so typing immediately replaces it
   useEffect(() => {
     if (autoFocus && inputRef.current) {
-      // Small delay to ensure the panel animation has started
-      const timer = setTimeout(() => inputRef.current?.focus(), 100);
+      const timer = setTimeout(() => {
+        inputRef.current?.focus();
+        if (prefillMessage && inputRef.current) {
+          inputRef.current.select();
+        }
+      }, 100);
       return () => clearTimeout(timer);
     }
-  }, [autoFocus]);
+  }, [autoFocus, prefillMessage]);
 
   // Prefill message when provided
   useEffect(() => {
@@ -46,26 +51,58 @@ export function ChatInput({
       className="flex items-center gap-2 px-3 py-2"
       style={{ borderTop: "0.5px solid var(--border-color)" }}
     >
-      <input
-        ref={inputRef}
-        type="text"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            handleSend();
-          }
-        }}
-        placeholder="Ask your PM agent..."
-        disabled={disabled}
-        className="flex-1 bg-transparent outline-none px-2 py-1.5 rounded-[12px] border-thin"
-        style={{
-          fontSize: 14,
-          color: "var(--text-primary)",
-          opacity: disabled ? 0.6 : 1,
-        }}
-      />
+      <div className="flex-1 relative">
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              handleSend();
+            }
+          }}
+          placeholder="Ask your PM agent..."
+          disabled={disabled}
+          className="w-full bg-transparent outline-none py-1.5 rounded-[12px] border-thin"
+          style={{
+            fontSize: 14,
+            color: "var(--text-primary)",
+            opacity: disabled ? 0.6 : 1,
+            paddingLeft: 8,
+            paddingRight: value ? 32 : 8,
+          }}
+        />
+        {value && !disabled && (
+          <button
+            onClick={() => {
+              setValue("");
+              inputRef.current?.focus();
+            }}
+            className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full"
+            style={{
+              width: 20,
+              height: 20,
+              backgroundColor: "var(--text-tertiary)",
+              opacity: 0.6,
+            }}
+            aria-label="Clear input"
+          >
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#fff"
+              strokeWidth="3"
+              strokeLinecap="round"
+            >
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        )}
+      </div>
       <button
         onClick={handleSend}
         disabled={!value.trim() || disabled}
