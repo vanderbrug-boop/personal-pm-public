@@ -5,15 +5,34 @@ import { useState, useRef, useEffect } from "react";
 interface ChatInputProps {
   onSend: (text: string) => void;
   disabled?: boolean;
+  autoFocus?: boolean;
+  prefillMessage?: string;
 }
 
-export function ChatInput({ onSend, disabled }: ChatInputProps) {
+export function ChatInput({
+  onSend,
+  disabled,
+  autoFocus,
+  prefillMessage,
+}: ChatInputProps) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Auto-focus when requested (e.g. when chat panel opens from prompt bar)
   useEffect(() => {
-    // Do not auto-focus on mobile to avoid keyboard pop-up
-  }, []);
+    if (autoFocus && inputRef.current) {
+      // Small delay to ensure the panel animation has started
+      const timer = setTimeout(() => inputRef.current?.focus(), 100);
+      return () => clearTimeout(timer);
+    }
+  }, [autoFocus]);
+
+  // Prefill message when provided
+  useEffect(() => {
+    if (prefillMessage) {
+      setValue(prefillMessage);
+    }
+  }, [prefillMessage]);
 
   function handleSend() {
     const trimmed = value.trim();

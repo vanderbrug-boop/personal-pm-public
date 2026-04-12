@@ -11,10 +11,13 @@ interface AddTaskButtonProps {
     due_date?: string;
     notes?: string;
   }) => Promise<unknown>;
+  hidden?: boolean;
 }
 
-export function AddTaskButton({ onCreate }: AddTaskButtonProps) {
+export function AddTaskButton({ onCreate, hidden }: AddTaskButtonProps) {
   const [showModal, setShowModal] = useState(false);
+
+  if (hidden) return null;
 
   return (
     <>

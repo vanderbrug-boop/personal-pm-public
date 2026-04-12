@@ -3,6 +3,7 @@ import type { CalendarEvent } from "@/lib/types";
 
 interface CalendarViewProps {
   events: (ApiCalendarEvent | CalendarEvent)[];
+  onEventTap?: (title: string, time: string) => void;
 }
 
 function formatTime(dateStr: string | Date): string {
@@ -28,14 +29,13 @@ function getTitle(event: ApiCalendarEvent | CalendarEvent): string {
 
 function getNote(event: ApiCalendarEvent | CalendarEvent): string | undefined {
   if ("note" in event) return event.note;
-  // For seed data, check calendar_name for "Free block" to add agent suggestion
   if ("calendar_name" in event && event.title === "Free block") {
     return "Agent suggests: animated series deep work";
   }
   return undefined;
 }
 
-export function CalendarView({ events }: CalendarViewProps) {
+export function CalendarView({ events, onEventTap }: CalendarViewProps) {
   if (events.length === 0) {
     return (
       <section className="px-4 py-2">
@@ -46,10 +46,31 @@ export function CalendarView({ events }: CalendarViewProps) {
           Today
         </h2>
         <div
-          className="rounded-[12px] border-thin p-4 text-center"
-          style={{ fontSize: 13, color: "var(--text-secondary)" }}
+          className="rounded-[12px] border-thin py-6 flex flex-col items-center justify-center gap-2"
+          style={{ backgroundColor: "var(--bg-secondary)" }}
         >
-          No events today
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--text-tertiary)"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <path d="M16 2v4M8 2v4M3 10h18" />
+          </svg>
+          <span
+            className="font-medium"
+            style={{ fontSize: 14, color: "var(--text-primary)" }}
+          >
+            Clear schedule today
+          </span>
+          <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+            A good day for deep work
+          </span>
         </div>
       </section>
     );
@@ -67,15 +88,19 @@ export function CalendarView({ events }: CalendarViewProps) {
         {events.map((event, i) => {
           const category = getCategory(event);
           const note = getNote(event);
+          const title = getTitle(event);
+          const time = formatTime(getStartTime(event));
 
           return (
             <div
               key={event.id}
-              className="flex items-start gap-3 px-3 py-2.5"
+              className="flex items-start gap-3 px-3 py-2.5 transition-colors active:bg-[var(--bg-tertiary)]"
               style={{
                 borderTop:
                   i > 0 ? "0.5px solid var(--border-color)" : undefined,
+                cursor: onEventTap ? "pointer" : undefined,
               }}
+              onClick={() => onEventTap?.(title, time)}
             >
               <div
                 className="shrink-0 mt-0.5"
@@ -85,7 +110,7 @@ export function CalendarView({ events }: CalendarViewProps) {
                   width: 64,
                 }}
               >
-                {formatTime(getStartTime(event))}
+                {time}
               </div>
               <div
                 className="flex-1 pl-3"
@@ -99,7 +124,7 @@ export function CalendarView({ events }: CalendarViewProps) {
                     color: "var(--text-primary)",
                   }}
                 >
-                  {getTitle(event)}
+                  {title}
                 </div>
                 {note && (
                   <div

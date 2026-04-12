@@ -1,6 +1,10 @@
 import { getGreeting, formatDate } from "@/lib/utils";
 
-export function Header() {
+interface HeaderProps {
+  taskCount?: number;
+}
+
+export function Header({ taskCount }: HeaderProps) {
   const now = new Date();
 
   return (
@@ -12,9 +16,21 @@ export function Header() {
         >
           {getGreeting()}, Marcel
         </h1>
-        <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-          {formatDate(now)}
-        </p>
+        <div className="flex items-center gap-2">
+          <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+            {formatDate(now)}
+          </span>
+          {taskCount !== undefined && taskCount > 0 && (
+            <>
+              <span style={{ fontSize: 13, color: "var(--text-tertiary)" }}>
+                ·
+              </span>
+              <span style={{ fontSize: 12, color: "var(--text-tertiary)" }}>
+                {taskCount} open task{taskCount !== 1 ? "s" : ""}
+              </span>
+            </>
+          )}
+        </div>
       </div>
       <div
         className="flex items-center justify-center rounded-full font-semibold"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import type { ChatMessage as ChatMessageType } from "@/lib/types";
 import { ChatMessage } from "./ChatMessage";
 import { ChatInput } from "./ChatInput";
@@ -9,15 +9,26 @@ interface ChatPanelProps {
   messages: ChatMessageType[];
   loading: boolean;
   onSend: (text: string) => void;
+  expanded: boolean;
+  onClose: () => void;
+  prefillMessage?: string;
 }
 
-export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
-  const [expanded, setExpanded] = useState(false);
+export function ChatPanel({
+  messages,
+  loading,
+  onSend,
+  expanded,
+  onClose,
+  prefillMessage,
+}: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const dragStartY = useRef<number | null>(null);
+  const [dragOffset, setDragOffset] = useState(0);
 
   // Auto-scroll to bottom when new messages arrive or panel expands
   useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && expanded) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, expanded]);
@@ -34,79 +45,39 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
     };
   }, [expanded]);
 
-  const lastAssistantMsg = [...messages]
-    .reverse()
-    .find((m) => m.role === "assistant");
+  // Drag-to-dismiss handlers
+  function handleDragStart(e: React.TouchEvent) {
+    dragStartY.current = e.touches[0].clientY;
+  }
 
-  const previewText = lastAssistantMsg
-    ? lastAssistantMsg.content
-    : "Chat with your PM agent...";
+  function handleDragMove(e: React.TouchEvent) {
+    if (dragStartY.current === null) return;
+    const delta = e.touches[0].clientY - dragStartY.current;
+    if (delta > 0) {
+      setDragOffset(delta);
+    }
+  }
+
+  function handleDragEnd() {
+    if (dragOffset > 100) {
+      onClose();
+    }
+    setDragOffset(0);
+    dragStartY.current = null;
+  }
 
   return (
     <>
-      {/* Backdrop overlay when expanded */}
+      {/* Backdrop overlay */}
       {expanded && (
         <div
           className="fixed inset-0 z-40"
-          style={{ backgroundColor: "rgba(0,0,0,0.3)" }}
-          onClick={() => setExpanded(false)}
+          style={{
+            backgroundColor: "rgba(0,0,0,0.3)",
+            opacity: dragOffset > 0 ? Math.max(0, 1 - dragOffset / 300) : 1,
+          }}
+          onClick={onClose}
         />
-      )}
-
-      {/* Collapsed bar */}
-      {!expanded && (
-        <section className="px-4 py-2">
-          <button
-            onClick={() => setExpanded(true)}
-            className="w-full rounded-[12px] border-thin px-4 py-3 text-left flex items-center gap-3"
-            style={{ backgroundColor: "var(--bg-secondary)" }}
-          >
-            <div
-              className="shrink-0 rounded-full flex items-center justify-center"
-              style={{
-                width: 28,
-                height: 28,
-                backgroundColor: "var(--work-border)",
-                color: "#fff",
-                fontSize: 14,
-              }}
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-            </div>
-            <span
-              className="flex-1 truncate"
-              style={{
-                fontSize: 13,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {previewText}
-            </span>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="var(--text-tertiary)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m18 15-6-6-6 6" />
-            </svg>
-          </button>
-        </section>
       )}
 
       {/* Expanded panel */}
@@ -117,8 +88,10 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
           backgroundColor: "var(--bg-primary)",
           borderRadius: "16px 16px 0 0",
           borderTop: "0.5px solid var(--border-color)",
-          transform: expanded ? "translateY(0)" : "translateY(100%)",
-          transition: "transform 0.3s ease",
+          transform: expanded
+            ? `translateY(${dragOffset}px)`
+            : "translateY(100%)",
+          transition: dragOffset > 0 ? "none" : "transform 0.3s ease",
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
@@ -126,6 +99,9 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
         <div
           className="flex flex-col items-center pt-2 pb-1 shrink-0"
           style={{ borderBottom: "0.5px solid var(--border-color)" }}
+          onTouchStart={handleDragStart}
+          onTouchMove={handleDragMove}
+          onTouchEnd={handleDragEnd}
         >
           <div
             className="rounded-full mb-2"
@@ -144,7 +120,7 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
               PM Agent
             </h2>
             <button
-              onClick={() => setExpanded(false)}
+              onClick={onClose}
               className="rounded-full flex items-center justify-center"
               style={{
                 width: 28,
@@ -200,9 +176,18 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
                   borderRadius: "12px 12px 12px 4px",
                 }}
               >
-                <span className="chat-typing-dot" style={{ animationDelay: "0ms" }} />
-                <span className="chat-typing-dot" style={{ animationDelay: "150ms" }} />
-                <span className="chat-typing-dot" style={{ animationDelay: "300ms" }} />
+                <span
+                  className="chat-typing-dot"
+                  style={{ animationDelay: "0ms" }}
+                />
+                <span
+                  className="chat-typing-dot"
+                  style={{ animationDelay: "150ms" }}
+                />
+                <span
+                  className="chat-typing-dot"
+                  style={{ animationDelay: "300ms" }}
+                />
               </div>
             </div>
           )}
@@ -210,7 +195,12 @@ export function ChatPanel({ messages, loading, onSend }: ChatPanelProps) {
 
         {/* Input area */}
         <div className="shrink-0">
-          <ChatInput onSend={onSend} disabled={loading} />
+          <ChatInput
+            onSend={onSend}
+            disabled={loading}
+            autoFocus={expanded}
+            prefillMessage={prefillMessage}
+          />
         </div>
       </div>
     </>

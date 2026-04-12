@@ -1,6 +1,8 @@
+"use client";
+
+import { useState, useRef } from "react";
 import type { ApiTask } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
-import { getSourceLabel } from "@/lib/utils";
 import type { LifeArea } from "@/lib/types";
 
 interface TaskCardProps {
@@ -56,102 +58,202 @@ function formatAgeBadge(task: ApiTask): string {
 export function TaskCard({ task, onComplete }: TaskCardProps) {
   const urgency = getUrgency(task);
   const category = task.category as LifeArea;
+  const [completing, setCompleting] = useState(false);
+  const [swipeX, setSwipeX] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
+  const isHorizontalSwipe = useRef<boolean | null>(null);
+
+  function handleComplete() {
+    if (!onComplete || completing) return;
+    setCompleting(true);
+    // Brief animation then complete
+    setTimeout(() => onComplete(task.id), 350);
+  }
+
+  // Swipe gesture handlers
+  function handleTouchStart(e: React.TouchEvent) {
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+    isHorizontalSwipe.current = null;
+  }
+
+  function handleTouchMove(e: React.TouchEvent) {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+
+    const deltaX = e.touches[0].clientX - touchStartX.current;
+    const deltaY = e.touches[0].clientY - touchStartY.current;
+
+    // Determine swipe direction on first significant move
+    if (isHorizontalSwipe.current === null) {
+      if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
+        isHorizontalSwipe.current = Math.abs(deltaX) > Math.abs(deltaY);
+      }
+      return;
+    }
+
+    if (!isHorizontalSwipe.current) return;
+
+    // Only allow right swipe
+    if (deltaX > 0) {
+      setSwipeX(deltaX);
+    }
+  }
+
+  function handleTouchEnd() {
+    if (swipeX > 120) {
+      handleComplete();
+    }
+    setSwipeX(0);
+    touchStartX.current = null;
+    touchStartY.current = null;
+    isHorizontalSwipe.current = null;
+  }
 
   return (
-    <div
-      className="flex items-start gap-3 rounded-[8px] border-thin p-3"
-      style={{ backgroundColor: "var(--bg-secondary)" }}
-    >
-      {/* Tap-to-complete checkbox */}
-      {onComplete && (
-        <button
-          onClick={() => onComplete(task.id)}
-          className="shrink-0 mt-1 flex items-center justify-center rounded-full border-thin transition-colors"
-          style={{
-            width: 20,
-            height: 20,
-            borderColor: `var(--${category}-border)`,
-          }}
-          aria-label={`Mark "${task.title}" as done`}
-        />
-      )}
-
-      {/* Life area color bar */}
-      {!onComplete && (
+    <div className="relative overflow-hidden rounded-[8px]">
+      {/* Swipe reveal background */}
+      {swipeX > 0 && (
         <div
-          className="shrink-0 rounded-full mt-1"
-          style={{
-            width: 4,
-            height: 32,
-            backgroundColor: `var(--${category}-border)`,
-          }}
-        />
-      )}
-
-      <div className="flex-1 min-w-0">
-        <div
-          className="font-medium leading-snug"
-          style={{ fontSize: 14, color: "var(--text-primary)" }}
+          className="absolute inset-0 flex items-center pl-4 rounded-[8px]"
+          style={{ backgroundColor: "var(--on-track-bg)" }}
         >
-          {task.title}
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--on-track-text)"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m5 12 5 5L20 7" />
+          </svg>
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-          <span
-            className="inline-flex items-center rounded-full px-2 py-0.5"
+      <div
+        className="flex items-start gap-3 rounded-[8px] border-thin p-3"
+        style={{
+          backgroundColor: "var(--bg-secondary)",
+          transform: swipeX > 0 ? `translateX(${swipeX}px)` : undefined,
+          transition: swipeX > 0 ? "none" : "transform 0.2s ease, opacity 0.3s ease",
+          opacity: completing ? 0 : 1,
+        }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* Tap-to-complete checkbox — 44px tap target, 28px visible circle */}
+        {onComplete && (
+          <button
+            onClick={handleComplete}
+            className="shrink-0 flex items-center justify-center transition-all active:scale-95"
             style={{
-              fontSize: 11,
-              backgroundColor: `var(--${category}-bg)`,
-              color: `var(--${category}-text)`,
+              width: 44,
+              height: 44,
+              marginTop: -8,
+              marginBottom: -8,
+              marginLeft: -8,
             }}
+            aria-label={`Mark "${task.title}" as done`}
           >
-            {LIFE_AREA_LABELS[category] || category}
-          </span>
+            <div
+              className="flex items-center justify-center rounded-full border-thin transition-colors"
+              style={{
+                width: 28,
+                height: 28,
+                borderColor: `var(--${category}-border)`,
+                backgroundColor: completing
+                  ? `var(--${category}-border)`
+                  : "transparent",
+              }}
+            >
+              {completing && (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#fff"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m5 12 5 5L20 7" />
+                </svg>
+              )}
+            </div>
+          </button>
+        )}
 
-          <span
-            className="inline-flex items-center rounded-full px-2 py-0.5"
+        {/* Life area color bar (when no checkbox) */}
+        {!onComplete && (
+          <div
+            className="shrink-0 rounded-full mt-1"
             style={{
-              fontSize: 11,
-              backgroundColor: "var(--bg-tertiary)",
-              color: "var(--text-secondary)",
+              width: 4,
+              height: 32,
+              backgroundColor: `var(--${category}-border)`,
             }}
-          >
-            {getSourceLabel(task.source)}
-          </span>
+          />
+        )}
 
-          <span
-            className="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
-            style={{
-              fontSize: 11,
-              backgroundColor:
-                urgency === "overdue"
-                  ? "var(--overdue-bg)"
-                  : urgency === "dueSoon"
-                    ? "var(--due-soon-bg)"
-                    : "var(--bg-tertiary)",
-              color:
-                urgency === "overdue"
-                  ? "var(--overdue-text)"
-                  : urgency === "dueSoon"
-                    ? "var(--due-soon-text)"
-                    : "var(--text-secondary)",
-            }}
+        <div className="flex-1 min-w-0">
+          <div
+            className="font-medium leading-snug"
+            style={{ fontSize: 14, color: "var(--text-primary)" }}
           >
-            {formatAgeBadge(task)}
-          </span>
+            {task.title}
+          </div>
 
-          {task.status === "waiting" && task.waiting_on && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
             <span
               className="inline-flex items-center rounded-full px-2 py-0.5"
               style={{
                 fontSize: 11,
-                backgroundColor: "var(--due-soon-bg)",
-                color: "var(--due-soon-text)",
+                backgroundColor: `var(--${category}-bg)`,
+                color: `var(--${category}-text)`,
               }}
             >
-              Waiting: {task.waiting_on}
+              {LIFE_AREA_LABELS[category] || category}
             </span>
-          )}
+
+            <span
+              className="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
+              style={{
+                fontSize: 11,
+                backgroundColor:
+                  urgency === "overdue"
+                    ? "var(--overdue-bg)"
+                    : urgency === "dueSoon"
+                      ? "var(--due-soon-bg)"
+                      : "var(--bg-tertiary)",
+                color:
+                  urgency === "overdue"
+                    ? "var(--overdue-text)"
+                    : urgency === "dueSoon"
+                      ? "var(--due-soon-text)"
+                      : "var(--text-secondary)",
+              }}
+            >
+              {formatAgeBadge(task)}
+            </span>
+
+            {task.status === "waiting" && task.waiting_on && (
+              <span
+                className="inline-flex items-center rounded-full px-2 py-0.5"
+                style={{
+                  fontSize: 11,
+                  backgroundColor: "var(--due-soon-bg)",
+                  color: "var(--due-soon-text)",
+                }}
+              >
+                Waiting: {task.waiting_on}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>
