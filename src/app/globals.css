@@ -85,11 +85,6 @@
   }
 }
 
-html, body {
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior-y: none;
-}
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
@@ -217,7 +212,7 @@ body {
   }
 }
 
-/* Pull to refresh spinner */
+/* Refresh button spinner */
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

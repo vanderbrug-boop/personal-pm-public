@@ -3,9 +3,11 @@ import { getGreeting, formatDate } from "@/lib/utils";
 interface HeaderProps {
   taskCount?: number;
   onAvatarTap?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
-export function Header({ taskCount, onAvatarTap }: HeaderProps) {
+export function Header({ taskCount, onAvatarTap, onRefresh, refreshing }: HeaderProps) {
   const now = new Date();
 
   return (
@@ -33,19 +35,48 @@ export function Header({ taskCount, onAvatarTap }: HeaderProps) {
           )}
         </div>
       </div>
-      <button
-        onClick={onAvatarTap}
-        className="flex items-center justify-center rounded-full font-semibold transition-opacity active:opacity-70"
-        style={{
-          width: 36,
-          height: 36,
-          fontSize: 14,
-          backgroundColor: "var(--work-bg)",
-          color: "var(--work-text)",
-        }}
-      >
-        M
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          onClick={onRefresh}
+          disabled={refreshing}
+          className="flex items-center justify-center rounded-full transition-opacity active:opacity-70"
+          style={{
+            width: 36,
+            height: 36,
+            backgroundColor: "var(--bg-tertiary)",
+          }}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--text-secondary)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{
+              animation: refreshing ? "spin 0.8s linear infinite" : "none",
+            }}
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+            <polyline points="21 3 21 12 12 12" />
+          </svg>
+        </button>
+        <button
+          onClick={onAvatarTap}
+          className="flex items-center justify-center rounded-full font-semibold transition-opacity active:opacity-70"
+          style={{
+            width: 36,
+            height: 36,
+            fontSize: 14,
+            backgroundColor: "var(--work-bg)",
+            color: "var(--work-text)",
+          }}
+        >
+          M
+        </button>
+      </div>
     </header>
   );
 }

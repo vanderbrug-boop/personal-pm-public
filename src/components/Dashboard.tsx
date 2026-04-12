@@ -16,7 +16,6 @@ import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
-import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { api } from "@/lib/api";
 import type { ApiTask, ApiBriefing, ApiMorningBriefing } from "@/lib/api";
 
@@ -54,12 +53,16 @@ export function Dashboard() {
   // Settings panel
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Pull to refresh
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const handlePullRefresh = useCallback(async () => {
-    await Promise.all([refresh(), refreshCalendar()]);
+  // Refresh button
+  const [refreshing, setRefreshing] = useState(false);
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refresh(), refreshCalendar()]);
+    } finally {
+      setRefreshing(false);
+    }
   }, [refresh, refreshCalendar]);
-  const { pullDistance, refreshing } = usePullToRefresh(handlePullRefresh, scrollRef);
 
   // Push notifications
   const pushNotifications = usePushNotifications();
@@ -232,44 +235,13 @@ export function Dashboard() {
   }
 
   return (
-    <div
-      ref={scrollRef}
-      className="flex flex-col pb-20 h-[100dvh] overflow-y-auto"
-      style={{
-        overscrollBehavior: "none",
-        WebkitOverflowScrolling: "touch",
-      }}
-    >
-      {/* Pull to refresh indicator */}
-      <div
-        className="flex items-center justify-center overflow-hidden shrink-0"
-        style={{
-          height: pullDistance > 0 || refreshing ? pullDistance : 0,
-          transition: pullDistance > 0 ? "none" : "height 0.3s ease-out",
-        }}
-      >
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="var(--text-tertiary)"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          style={{
-            opacity: Math.min(pullDistance / 80, 1),
-            transform: refreshing
-              ? undefined
-              : `rotate(${Math.min(pullDistance / 80, 1) * 360}deg)`,
-            animation: refreshing ? "spin 0.8s linear infinite" : "none",
-          }}
-        >
-          <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-          <polyline points="21 3 21 12 12 12" />
-        </svg>
-      </div>
-      <Header taskCount={allActiveTasks.length} onAvatarTap={() => setSettingsOpen(true)} />
+    <div className="flex flex-col pb-20 h-[100dvh] overflow-y-auto">
+      <Header
+        taskCount={allActiveTasks.length}
+        onAvatarTap={() => setSettingsOpen(true)}
+        onRefresh={handleRefresh}
+        refreshing={refreshing}
+      />
       <NotificationCard
         isSupported={pushNotifications.isSupported}
         isStandalone={pushNotifications.isStandalone}
