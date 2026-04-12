@@ -589,7 +589,9 @@ async function executeToolCall(
 }
 
 function buildContext(): string {
-  const today = new Date().toISOString().split("T")[0];
+  // Use PT timezone for all date/time handling (server runs in UTC)
+  const { getTodayPT, getTodayBoundsPT, formatTimePT } = require("./timezone.js");
+  const today = getTodayPT();
   const now = new Date().toISOString();
 
   // Open tasks summary (excluding snoozed)
@@ -601,7 +603,7 @@ function buildContext(): string {
 
   // Overdue count
   const overdueCount = openTasks.filter(
-    (t) => t.due_date && t.due_date < now
+    (t) => t.due_date && t.due_date < today
   ).length;
 
   // Snoozed count
@@ -613,12 +615,11 @@ function buildContext(): string {
       .get() as { count: number }
   ).count;
 
-  // Today's calendar
-  const todayStart = `${today}T00:00:00`;
-  const todayEnd = `${today}T23:59:59`;
+  // Today's calendar (PT boundaries)
+  const { start: todayStart, end: todayEnd } = getTodayBoundsPT();
   const calendarEvents = db
     .prepare(
-      "SELECT title, start_time, end_time, calendar_name, category FROM calendar_events WHERE start_time >= ? AND start_time <= ? ORDER BY start_time"
+      "SELECT title, start_time, end_time, calendar_name, category FROM calendar_events WHERE start_time >= ? AND start_time < ? ORDER BY start_time"
     )
     .all(todayStart, todayEnd) as CalendarRow[];
 
@@ -646,8 +647,8 @@ function buildContext(): string {
   if (calendarEvents.length > 0) {
     context += "\nToday's calendar:\n";
     for (const e of calendarEvents) {
-      const start = e.start_time.split("T")[1]?.slice(0, 5) || e.start_time;
-      const end = e.end_time.split("T")[1]?.slice(0, 5) || e.end_time;
+      const start = formatTimePT(e.start_time);
+      const end = formatTimePT(e.end_time);
       context += `- ${start}–${end}: ${e.title} (${e.calendar_name || e.category})\n`;
     }
   } else {
@@ -665,7 +666,8 @@ function buildContext(): string {
 export async function handleChatMessage(userMessage: string): Promise<string> {
   const anthropic = getClient();
   const now = new Date().toISOString();
-  const today = new Date().toISOString().split("T")[0];
+  const { getTodayPT } = require("./timezone.js");
+  const today = getTodayPT();
 
   // Store user message
   const userMsgId = crypto.randomUUID();
