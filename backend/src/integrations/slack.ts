@@ -353,6 +353,18 @@ export async function scanSlackMessages(): Promise<{
     }
   }
 
+  // Always log a sync entry so "last synced" timestamp is recorded
+  if (channelsScanned === 0 && allChannels.length > 0) {
+    db.prepare(
+      `INSERT INTO slack_sync_log (id, channel_id, channel_name, oldest_ts, latest_ts, messages_scanned, tasks_created)
+       VALUES (?, '__all__', 'All channels', ?, ?, 0, 0)`
+    ).run(
+      crypto.randomUUID(),
+      String(Math.floor((Date.now() - 2 * 60 * 60 * 1000) / 1000)),
+      String(Math.floor(Date.now() / 1000))
+    );
+  }
+
   console.log(
     `Slack scan: ${channelsScanned} channels, ${totalMessages} messages, ${totalTasks} new tasks`
   );
