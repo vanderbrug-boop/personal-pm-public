@@ -161,6 +161,12 @@ export const api = {
     });
   },
 
+  regenerateBriefing() {
+    return request<{ success: boolean }>("/api/briefings/regenerate", {
+      method: "POST",
+    });
+  },
+
   acknowledgeBriefing(id: string) {
     return request<{ success: boolean }>(`/api/briefings/${id}/acknowledge`, {
       method: "POST",

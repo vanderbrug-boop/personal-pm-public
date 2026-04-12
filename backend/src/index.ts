@@ -11,6 +11,7 @@ import slackRoutes from "./routes/slack.js";
 import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
+import { generateMorningBriefing } from "./services/morning-briefing.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
@@ -106,6 +107,20 @@ app.post("/api/briefings/refresh", async (c) => {
   } catch (err) {
     console.error("On-demand curation failed:", err);
     return c.json({ refreshed: false, error: "Curation failed" }, 500);
+  }
+});
+
+// POST /api/briefings/regenerate — force regenerate morning briefing
+app.post("/api/briefings/regenerate", async (c) => {
+  try {
+    const result = await generateMorningBriefing();
+    if (result) {
+      return c.json({ success: true, type: "morning" });
+    }
+    return c.json({ success: false, reason: "No tasks to brief on" });
+  } catch (err) {
+    console.error("Morning briefing regeneration failed:", err);
+    return c.json({ success: false, error: String(err) }, 500);
   }
 });
 
