@@ -1,5 +1,6 @@
 import { google } from "googleapis";
 import db from "../db.js";
+import { getTodayBoundsPT, getTodayPT } from "../timezone.js";
 
 const SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"];
 
@@ -171,7 +172,6 @@ export async function syncCalendar(): Promise<{
   const calendars = calendarList.data.items || [];
 
   // Use PT boundaries so we fetch the right "today" on UTC servers
-  const { getTodayBoundsPT, getTodayPT } = await import("../timezone.js");
   const { start: todayStartISO, end: todayEndISO } = getTodayBoundsPT();
   const startOfDay = new Date(todayStartISO);
   const endOfDay = new Date(todayEndISO);

@@ -6,6 +6,7 @@ import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
+import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -589,8 +590,6 @@ async function executeToolCall(
 }
 
 function buildContext(): string {
-  // Use PT timezone for all date/time handling (server runs in UTC)
-  const { getTodayPT, getTodayBoundsPT, formatTimePT } = require("./timezone.js");
   const today = getTodayPT();
   const now = new Date().toISOString();
 
@@ -666,7 +665,6 @@ function buildContext(): string {
 export async function handleChatMessage(userMessage: string): Promise<string> {
   const anthropic = getClient();
   const now = new Date().toISOString();
-  const { getTodayPT } = require("./timezone.js");
   const today = getTodayPT();
 
   // Store user message

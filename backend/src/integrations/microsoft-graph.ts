@@ -1,5 +1,6 @@
 import db from "../db.js";
 import { extractTasks } from "../agent.js";
+import { getTodayBoundsPT, getTodayPT, ptToUTC } from "../timezone.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
@@ -342,7 +343,6 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
   }
 
   // Use PT boundaries so we fetch the right "today" on UTC servers
-  const { getTodayBoundsPT, getTodayPT, ptToUTC } = await import("../timezone.js");
   const { start: todayStartISO, end: todayEndISO } = getTodayBoundsPT();
   const startOfDay = new Date(todayStartISO);
 

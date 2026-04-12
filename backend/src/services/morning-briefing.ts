@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.js";
 import { computeBehavioralPatterns } from "./behavioral-patterns.js";
 import { sendPushToAll } from "./push.js";
+import { getTodayPT, getDayOfWeekPT, getTodayBoundsPT, formatTimePT } from "../timezone.js";
 
 const MORNING_SYSTEM_PROMPT = `You are Marcel's AI personal project manager. Your job is to generate his morning briefing — a concise, personal daily digest that helps him start his day with clarity.
 
@@ -102,7 +103,6 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
   }
 
   const anthropic = new Anthropic({ apiKey });
-  const { getTodayPT, getDayOfWeekPT, getTodayBoundsPT } = await import("../timezone.js");
   const today = getTodayPT();
   const dayOfWeek = getDayOfWeekPT();
 
@@ -172,7 +172,6 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
   }
 
   // 7. Format calendar (times converted to PT)
-  const { formatTimePT } = await import("../timezone.js");
   let calendarStr = "";
   if (calendarEvents.length > 0) {
     for (const e of calendarEvents) {
