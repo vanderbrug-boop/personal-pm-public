@@ -1,25 +1,20 @@
 import { Hono } from "hono";
 import db from "../db.js";
+import { getTodayBoundsPT } from "../timezone.js";
 
 const calendar = new Hono();
 
 // GET /api/calendar/today — today's calendar events (filtered by preferences)
 calendar.get("/today", (c) => {
-  const now = new Date();
-
-  const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const { start, end } = getTodayBoundsPT();
 
   const events = db
     .prepare(
       `SELECT * FROM calendar_events
-       WHERE start_time LIKE ? OR start_time BETWEEN ? AND ?
+       WHERE start_time >= ? AND start_time < ?
        ORDER BY start_time ASC`
     )
-    .all(
-      `${localDate}%`,
-      new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString(),
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString()
-    );
+    .all(start, end);
 
   // Get hidden calendar IDs
   const hiddenCalendars = new Set(

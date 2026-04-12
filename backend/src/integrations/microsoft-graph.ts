@@ -182,10 +182,10 @@ async function refreshAccessToken(
   return tokens.access_token;
 }
 
-async function graphGet(path: string): Promise<any> {
+async function graphGet(path: string, extraHeaders?: Record<string, string>): Promise<any> {
   const token = await getAccessToken();
   const res = await fetch(`${GRAPH_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...extraHeaders },
   });
 
   if (!res.ok) {
@@ -341,20 +341,14 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
     return { synced: 0 };
   }
 
-  const now = new Date();
-  const startOfDay = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  );
-  const endOfDay = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1
-  );
+  // Use PT boundaries so we fetch the right "today" on UTC servers
+  const { getTodayBoundsPT, getTodayPT, ptToUTC } = await import("../timezone.js");
+  const { start: todayStartISO, end: todayEndISO } = getTodayBoundsPT();
+  const startOfDay = new Date(todayStartISO);
 
   const data = await graphGet(
-    `/me/calendarView?startDateTime=${startOfDay.toISOString()}&endDateTime=${endOfDay.toISOString()}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`
+    `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
+    { Prefer: 'outlook.timezone="America/Los_Angeles"' }
   );
 
   const events = data.value || [];
@@ -382,22 +376,16 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
     let endTimeStr: string;
 
     if (event.isAllDay) {
-      startTimeStr = new Date(
-        startOfDay.getFullYear(),
-        startOfDay.getMonth(),
-        startOfDay.getDate(),
-        0, 0, 0
-      ).toISOString();
-      endTimeStr = new Date(
-        startOfDay.getFullYear(),
-        startOfDay.getMonth(),
-        startOfDay.getDate(),
-        23, 59, 59
-      ).toISOString();
+      // All-day events: store as PT midnight boundaries in UTC
+      const eventDate = event.start.dateTime?.split("T")[0] || getTodayPT();
+      const [y, mo, d] = eventDate.split("-").map(Number);
+      startTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 0, 0)).toISOString(); // midnight PT ≈ 7am UTC
+      endTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 59, 59)).toISOString();
     } else {
-      // Graph returns dateTime in the event's time zone
-      startTimeStr = new Date(event.start.dateTime + "Z").toISOString();
-      endTimeStr = new Date(event.end.dateTime + "Z").toISOString();
+      // With Prefer timezone header, Graph returns dateTime in PT (no suffix)
+      // e.g. "2026-04-12T10:00:00.0000000" — convert PT to UTC for storage
+      startTimeStr = ptToUTC(event.start.dateTime);
+      endTimeStr = ptToUTC(event.end.dateTime);
     }
 
     const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;

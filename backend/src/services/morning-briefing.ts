@@ -102,8 +102,9 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
   }
 
   const anthropic = new Anthropic({ apiKey });
-  const today = new Date().toISOString().split("T")[0];
-  const dayOfWeek = new Date().toLocaleDateString("en-US", { weekday: "long" });
+  const { getTodayPT, getDayOfWeekPT, getTodayBoundsPT } = await import("../timezone.js");
+  const today = getTodayPT();
+  const dayOfWeek = getDayOfWeekPT();
 
   // 1. Get open tasks (excluding snoozed)
   const openTasks = db
@@ -129,12 +130,11 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
       .get(today) as { count: number }
   ).count;
 
-  // 3. Get today's calendar events
-  const todayStart = `${today}T00:00:00`;
-  const todayEnd = `${today}T23:59:59`;
+  // 3. Get today's calendar events (using PT boundaries)
+  const { start: todayStart, end: todayEnd } = getTodayBoundsPT();
   const calendarEvents = db
     .prepare(
-      "SELECT title, start_time, end_time, calendar_name, category, attendees, organizer, description FROM calendar_events WHERE start_time >= ? AND start_time <= ? ORDER BY start_time"
+      "SELECT title, start_time, end_time, calendar_name, category, attendees, organizer, description FROM calendar_events WHERE start_time >= ? AND start_time < ? ORDER BY start_time"
     )
     .all(todayStart, todayEnd) as CalendarRow[];
 
@@ -171,11 +171,12 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
     taskList += `- [${t.id}] "${t.title}" (${t.category}/${t.priority}/${t.status}, ${ageDays}d old, source: ${t.source}${dueStr}${waitStr}${srcCtx ? ` | context: ${srcCtx}` : ""})\n`;
   }
 
-  // 7. Format calendar
+  // 7. Format calendar (times converted to PT)
+  const { formatTimePT } = await import("../timezone.js");
   let calendarStr = "";
   if (calendarEvents.length > 0) {
     for (const e of calendarEvents) {
-      const start = e.start_time.split("T")[1]?.slice(0, 5) || e.start_time;
+      const start = formatTimePT(e.start_time);
       let line = `- ${start}: ${e.title} (${e.calendar_name || e.category})`;
       if (e.attendees) {
         try {

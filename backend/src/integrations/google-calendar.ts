@@ -170,17 +170,11 @@ export async function syncCalendar(): Promise<{
   const calendarList = await calendarApi.calendarList.list();
   const calendars = calendarList.data.items || [];
 
-  const now = new Date();
-  const startOfDay = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  );
-  const endOfDay = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1
-  );
+  // Use PT boundaries so we fetch the right "today" on UTC servers
+  const { getTodayBoundsPT, getTodayPT } = await import("../timezone.js");
+  const { start: todayStartISO, end: todayEndISO } = getTodayBoundsPT();
+  const startOfDay = new Date(todayStartISO);
+  const endOfDay = new Date(todayEndISO);
 
   let totalSynced = 0;
 
@@ -240,20 +234,13 @@ export async function syncCalendar(): Promise<{
         let endTimeStr: string;
 
         if (isAllDay) {
-          // All-day events: store as local midnight boundaries
-          // e.g. "2026-04-11" → store as start of that day in local time
-          startTimeStr = new Date(
-            startOfDay.getFullYear(),
-            startOfDay.getMonth(),
-            startOfDay.getDate(),
-            0, 0, 0
-          ).toISOString();
-          endTimeStr = new Date(
-            startOfDay.getFullYear(),
-            startOfDay.getMonth(),
-            startOfDay.getDate(),
-            23, 59, 59
-          ).toISOString();
+          // All-day events: use the event's own date, stored as PT midnight
+          // Google all-day events have start.date like "2026-04-12"
+          const eventDate = event.start!.date || getTodayPT();
+          const [y, mo, d] = eventDate.split("-").map(Number);
+          // Store as start/end of that day — use a fixed time so it sorts correctly
+          startTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 0, 0)).toISOString(); // midnight PT ≈ 7am UTC
+          endTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 59, 59)).toISOString();
         } else {
           startTimeStr = new Date(event.start!.dateTime!).toISOString();
           endTimeStr = new Date(event.end?.dateTime || event.start!.dateTime!).toISOString();
