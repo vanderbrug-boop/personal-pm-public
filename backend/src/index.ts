@@ -12,6 +12,10 @@ import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
+import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
+import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
+import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
+import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 
 // Validate required environment variables
 const required = ["ANTHROPIC_API_KEY"];
@@ -133,6 +137,93 @@ app.delete("/api/push/unsubscribe", async (c) => {
 
   removeSubscription(body.endpoint);
   return c.json({ success: true });
+});
+
+// Integration status
+app.get("/api/status", (c) => {
+  const googleConnected = isGoogleConnected();
+  const microsoftConnected = isMicrosoftConnected();
+  const slackConnected = isSlackConnected();
+  const onenoteConnected = isOneNoteConnected();
+
+  // Last sync times
+  const lastGoogleSync = db
+    .prepare("SELECT synced_at FROM calendar_events WHERE provider = 'google' ORDER BY synced_at DESC LIMIT 1")
+    .get() as { synced_at: string } | undefined;
+
+  const lastMsCalSync = db
+    .prepare("SELECT synced_at FROM calendar_events WHERE provider = 'microsoft' ORDER BY synced_at DESC LIMIT 1")
+    .get() as { synced_at: string } | undefined;
+
+  const lastEmailSync = db
+    .prepare("SELECT synced_at FROM email_sync_log ORDER BY synced_at DESC LIMIT 1")
+    .get() as { synced_at: string } | undefined;
+
+  const lastSlackSync = db
+    .prepare("SELECT synced_at FROM slack_sync_log ORDER BY synced_at DESC LIMIT 1")
+    .get() as { synced_at: string } | undefined;
+
+  const lastOnenoteSync = db
+    .prepare("SELECT synced_at FROM onenote_sync_log ORDER BY synced_at DESC LIMIT 1")
+    .get() as { synced_at: string } | undefined;
+
+  // Push subscription count
+  const pushCount = (db
+    .prepare("SELECT COUNT(*) as count FROM push_subscriptions")
+    .get() as { count: number }).count;
+
+  return c.json({
+    integrations: {
+      google: { connected: googleConnected, lastSync: lastGoogleSync?.synced_at || null, label: "Google Calendar" },
+      microsoft: { connected: microsoftConnected, lastCalSync: lastMsCalSync?.synced_at || null, lastEmailSync: lastEmailSync?.synced_at || null, label: "Microsoft (Outlook)" },
+      slack: { connected: slackConnected, lastSync: lastSlackSync?.synced_at || null, label: "Slack" },
+      onenote: { connected: onenoteConnected, lastSync: lastOnenoteSync?.synced_at || null, label: "OneNote" },
+    },
+    pushSubscriptions: pushCount,
+  });
+});
+
+app.post("/api/sync", async (c) => {
+  const results: Record<string, unknown> = {};
+
+  if (isGoogleConnected()) {
+    try {
+      results.google = await syncCalendar();
+    } catch (err) {
+      results.google = { error: String(err) };
+    }
+  }
+
+  if (isMicrosoftConnected()) {
+    try {
+      results.microsoftCal = await syncWorkCalendar();
+    } catch (err) {
+      results.microsoftCal = { error: String(err) };
+    }
+    try {
+      results.email = await scanEmails();
+    } catch (err) {
+      results.email = { error: String(err) };
+    }
+  }
+
+  if (isSlackConnected()) {
+    try {
+      results.slack = await scanSlackMessages();
+    } catch (err) {
+      results.slack = { error: String(err) };
+    }
+  }
+
+  if (isOneNoteConnected()) {
+    try {
+      results.onenote = await scanOneNoteForTasks();
+    } catch (err) {
+      results.onenote = { error: String(err) };
+    }
+  }
+
+  return c.json({ synced: true, results });
 });
 
 // Initialize database, push notifications, start cron jobs, and start server

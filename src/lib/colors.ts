@@ -9,7 +9,7 @@ export const LIFE_AREA_COLORS: Record<LifeArea, LifeAreaColors> = {
   },
   home: {
     bg: "#FAEEDA",
-    border: "#854F0B",
+    border: "#D97706",
     text: "#633806",
     badge: "#EF9F27",
   },

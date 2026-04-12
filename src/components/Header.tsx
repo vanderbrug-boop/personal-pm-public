@@ -2,9 +2,10 @@ import { getGreeting, formatDate } from "@/lib/utils";
 
 interface HeaderProps {
   taskCount?: number;
+  onAvatarTap?: () => void;
 }
 
-export function Header({ taskCount }: HeaderProps) {
+export function Header({ taskCount, onAvatarTap }: HeaderProps) {
   const now = new Date();
 
   return (
@@ -32,8 +33,9 @@ export function Header({ taskCount }: HeaderProps) {
           )}
         </div>
       </div>
-      <div
-        className="flex items-center justify-center rounded-full font-semibold"
+      <button
+        onClick={onAvatarTap}
+        className="flex items-center justify-center rounded-full font-semibold transition-opacity active:opacity-70"
         style={{
           width: 36,
           height: 36,
@@ -43,7 +45,7 @@ export function Header({ taskCount }: HeaderProps) {
         }}
       >
         M
-      </div>
+      </button>
     </header>
   );
 }

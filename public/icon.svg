@@ -1,22 +1,15 @@
 <svg width="512" height="512" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
 <rect width="120" height="120" rx="27" fill="#FF9800"/>
-<!-- Dotted path from bottom-left to top-right -->
-<path d="M22,96 C28,84 36,88 42,78 C48,70 42,62 50,52 C56,46 62,50 68,42 C74,36 80,38 90,26" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="4 4" stroke-linecap="round" opacity="0.7"/>
-<!-- Start circle -->
-<circle cx="22" cy="96" r="5" fill="#fff" opacity="0.4"/>
-<!-- X marks the spot -->
-<line x1="84" y1="20" x2="96" y2="32" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
-<line x1="96" y1="20" x2="84" y2="32" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
-<!-- Compass: crosshairs -->
-<line x1="20" y1="18" x2="20" y2="40" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity="0.55"/>
-<line x1="11" y1="29" x2="29" y2="29" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity="0.55"/>
-<!-- Compass: north arrow -->
-<polygon points="20,13 24,26 20,22 16,26" fill="#fff" opacity="0.8"/>
-<!-- Mountains lower-right -->
-<polygon points="66,102 78,72 90,102" fill="#fff" opacity="0.42"/>
-<polygon points="78,102 90,76 102,102" fill="#fff" opacity="0.28"/>
-<!-- Lake left -->
-<path d="M24,66 C28,60 34,62 38,66 C42,70 40,76 34,78 C28,80 26,74 22,72 C18,70 18,68 24,66 Z" fill="#fff" opacity="0.3"/>
-<!-- Lake right (small) -->
-<path d="M90,48 C94,44 100,46 102,50 C104,54 100,58 96,56 C92,54 88,52 90,48 Z" fill="#fff" opacity="0.22"/>
+<path d="M24,94 C32,80 40,86 48,74 C54,66 48,56 56,46 C62,40 68,44 76,36 C82,30 86,32 94,24" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="8 8" stroke-linecap="round" opacity="0.75"/>
+<circle cx="24" cy="94" r="7" fill="#fff" opacity="0.45"/>
+<line x1="80" y1="12" x2="98" y2="30" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+<line x1="98" y1="12" x2="80" y2="30" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+<polygon points="22,8 27,24 22,20 17,24" fill="#fff" opacity="0.85"/>
+<polygon points="22,48 27,32 22,36 17,32" fill="#fff" opacity="0.85"/>
+<polygon points="6,28 22,23 18,28 22,33" fill="#fff" opacity="0.85"/>
+<polygon points="38,28 22,23 26,28 22,33" fill="#fff" opacity="0.85"/>
+<polygon points="56,106 72,66 88,106" fill="#fff" opacity="0.42"/>
+<polygon points="72,106 88,70 104,106" fill="#fff" opacity="0.28"/>
+<path d="M20,60 C24,54 32,52 38,58 C42,62 44,68 38,74 C34,78 26,76 22,70 C16,66 16,62 20,60 Z" fill="#fff" opacity="0.3"/>
+<path d="M88,44 C92,38 98,40 104,46 C108,52 102,58 96,56 C90,54 86,50 88,44 Z" fill="#fff" opacity="0.22"/>
 </svg>

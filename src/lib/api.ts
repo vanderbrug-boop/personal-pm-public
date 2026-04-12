@@ -208,6 +208,30 @@ export const api = {
     >("/api/chat/history");
   },
 
+  // Status & Sync
+  getStatus() {
+    return request<{
+      integrations: Record<
+        string,
+        {
+          connected: boolean;
+          lastSync?: string | null;
+          lastCalSync?: string | null;
+          lastEmailSync?: string | null;
+          label: string;
+        }
+      >;
+      pushSubscriptions: number;
+    }>("/api/status");
+  },
+
+  triggerSync() {
+    return request<{ synced: boolean; results: Record<string, unknown> }>(
+      "/api/sync",
+      { method: "POST" }
+    );
+  },
+
   // Health
   health() {
     return request<{ status: string; timestamp: string }>("/api/health");

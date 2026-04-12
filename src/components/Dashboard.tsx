@@ -11,6 +11,7 @@ import { AddTaskButton } from "@/components/AddTaskButton";
 import { DashboardSkeleton } from "@/components/DashboardSkeleton";
 import { NotificationCard } from "@/components/NotificationCard";
 import { MorningBriefingCard } from "@/components/MorningBriefingCard";
+import { SettingsPanel } from "@/components/SettingsPanel";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
@@ -48,6 +49,9 @@ export function Dashboard() {
   // AI briefing
   const [briefing, setBriefing] = useState<ApiBriefing | null>(null);
   const [morningBriefing, setMorningBriefing] = useState<ApiMorningBriefing | null>(null);
+
+  // Settings panel
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Push notifications
   const pushNotifications = usePushNotifications();
@@ -221,7 +225,7 @@ export function Dashboard() {
 
   return (
     <div className="flex flex-col pb-20">
-      <Header taskCount={allActiveTasks.length} />
+      <Header taskCount={allActiveTasks.length} onAvatarTap={() => setSettingsOpen(true)} />
       <NotificationCard
         isSupported={pushNotifications.isSupported}
         isStandalone={pushNotifications.isStandalone}
@@ -272,6 +276,9 @@ export function Dashboard() {
           onArchive={handleArchive}
         />
       )}
+
+      {/* Settings panel */}
+      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {/* Undo toast */}
       {undoToast && (

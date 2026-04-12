@@ -202,6 +202,10 @@ export async function syncCalendar(): Promise<{
   for (const cal of calendars) {
     if (!cal.id) continue;
 
+    // Skip known duplicate/noise calendars
+    const calName = (cal.summary || "").toLowerCase();
+    if (calName === "birthdays" || calName === "contacts") continue;
+
     try {
       const events = await calendarApi.events.list({
         calendarId: cal.id,
