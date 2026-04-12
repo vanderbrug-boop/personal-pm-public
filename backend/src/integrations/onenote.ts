@@ -316,6 +316,20 @@ function taskExistsForUrl(sourceUrl: string): boolean {
   return !!row;
 }
 
+function ensureTaskIsWaiting(sourceUrl: string, waitingOn: string): boolean {
+  const row = db
+    .prepare("SELECT id, status FROM tasks WHERE source_url = ?")
+    .get(sourceUrl) as { id: string; status: string } | undefined;
+  if (!row) return false;
+  if (row.status !== "waiting") {
+    db.prepare(
+      "UPDATE tasks SET status = 'waiting', waiting_on = COALESCE(waiting_on, ?), updated_at = ? WHERE id = ?"
+    ).run(waitingOn, new Date().toISOString(), row.id);
+    console.log(`OneNote: updated task ${row.id} to waiting status`);
+  }
+  return true;
+}
+
 export async function scanOneNoteForTasks(): Promise<{
   pagesScanned: number;
   tasksCreated: number;
@@ -354,9 +368,22 @@ export async function scanOneNoteForTasks(): Promise<{
   let totalTasksCreated = 0;
 
   for (const section of sections) {
+    const isWaitingForSection =
+      section.displayName.toLowerCase() === "waiting for";
     const pages = await getSectionPages(section.id);
 
     for (const page of pages) {
+      const sourceUrl = `onenote://${page.id}`;
+
+      // For "Waiting For" section, always check existing tasks have correct status
+      if (isWaitingForSection && taskExistsForUrl(sourceUrl)) {
+        ensureTaskIsWaiting(sourceUrl, "Someone");
+        // Still skip re-extraction if page hasn't changed
+        if (hasPageBeenScanned(page.id, page.lastModifiedDateTime)) {
+          continue;
+        }
+      }
+
       // Skip pages that haven't changed since last scan
       if (hasPageBeenScanned(page.id, page.lastModifiedDateTime)) {
         continue;
@@ -370,7 +397,7 @@ export async function scanOneNoteForTasks(): Promise<{
         if (text.length < 20) {
           // Still log it so we don't re-scan
           db.prepare(
-            `INSERT INTO onenote_sync_log (id, page_id, page_title, last_modified, tasks_created)
+            `INSERT OR REPLACE INTO onenote_sync_log (id, page_id, page_title, last_modified, tasks_created)
              VALUES (?, ?, ?, ?, 0)`
           ).run(
             crypto.randomUUID(),
@@ -389,14 +416,14 @@ export async function scanOneNoteForTasks(): Promise<{
           try {
             const extracted = await extractTasks(batchText, "onenote");
 
-            // If the section is "Waiting For", force all tasks to waiting status
-            const isWaitingForSection =
-              section.displayName.toLowerCase() === "waiting for";
-
             for (const task of extracted) {
-              const sourceUrl = `onenote://${page.id}`;
-
-              if (taskExistsForUrl(sourceUrl)) continue;
+              // If a task already exists for this page, update it if needed
+              if (taskExistsForUrl(sourceUrl)) {
+                if (isWaitingForSection) {
+                  ensureTaskIsWaiting(sourceUrl, task.waiting_on || "Someone");
+                }
+                continue;
+              }
 
               const now = new Date().toISOString();
               const waitingOn = isWaitingForSection
