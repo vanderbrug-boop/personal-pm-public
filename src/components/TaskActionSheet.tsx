@@ -102,7 +102,7 @@ export function TaskActionSheet({
           <div className="px-4 pb-4 flex flex-col gap-1">
             <button
               onClick={() => setSubMenu("snooze")}
-              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors hover:bg-[var(--bg-tertiary)] active:bg-[var(--bg-tertiary)]"
             >
               <div
                 className="flex items-center justify-center rounded-full"
@@ -138,7 +138,7 @@ export function TaskActionSheet({
 
             <button
               onClick={handleDefer}
-              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors hover:bg-[var(--bg-tertiary)] active:bg-[var(--bg-tertiary)]"
             >
               <div
                 className="flex items-center justify-center rounded-full"
@@ -173,7 +173,7 @@ export function TaskActionSheet({
 
             <button
               onClick={() => setSubMenu("waiting")}
-              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors hover:bg-[var(--bg-tertiary)] active:bg-[var(--bg-tertiary)]"
             >
               <div
                 className="flex items-center justify-center rounded-full"
@@ -209,7 +209,7 @@ export function TaskActionSheet({
 
             <button
               onClick={handleArchive}
-              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+              className="flex items-center gap-3 px-3 py-3 rounded-[10px] transition-colors hover:bg-[var(--bg-tertiary)] active:bg-[var(--bg-tertiary)]"
             >
               <div
                 className="flex items-center justify-center rounded-full"
@@ -235,10 +235,10 @@ export function TaskActionSheet({
               </div>
               <div className="text-left">
                 <div style={{ fontSize: 14, color: "var(--text-primary)" }}>
-                  Delete
+                  Archive
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Archive this task
+                  Remove from your task list
                 </div>
               </div>
             </button>

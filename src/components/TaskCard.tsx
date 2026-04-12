@@ -242,11 +242,42 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
         )}
 
         <div className="flex-1 min-w-0">
-          <div
-            className="font-medium leading-snug"
-            style={{ fontSize: 14, color: "var(--text-primary)" }}
-          >
-            {task.title}
+          <div className="flex items-start gap-1">
+            <div
+              className="flex-1 font-medium leading-snug"
+              style={{ fontSize: 14, color: "var(--text-primary)" }}
+            >
+              {task.title}
+            </div>
+
+            {/* More actions button (visible affordance for desktop + mobile) */}
+            {onActionSheet && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onActionSheet(task);
+                }}
+                className="shrink-0 flex items-center justify-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10 active:scale-95"
+                style={{
+                  width: 28,
+                  height: 28,
+                  marginTop: -2,
+                  marginRight: -4,
+                }}
+                aria-label={`Actions for "${task.title}"`}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="var(--text-tertiary)"
+                >
+                  <circle cx="12" cy="5" r="2" />
+                  <circle cx="12" cy="12" r="2" />
+                  <circle cx="12" cy="19" r="2" />
+                </svg>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
