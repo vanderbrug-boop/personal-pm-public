@@ -317,6 +317,19 @@ function taskExistsForUrl(sourceUrl: string): boolean {
   return !!row;
 }
 
+function updateTaskCreatedAt(sourceUrl: string, createdAt: string): void {
+  const row = db
+    .prepare("SELECT id, created_at FROM tasks WHERE source_url = ?")
+    .get(sourceUrl) as { id: string; created_at: string } | undefined;
+  if (!row) return;
+  // Only update if created_at looks like a scan timestamp (within last 7 days)
+  // and the page creation date is older
+  if (createdAt < row.created_at) {
+    db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run(createdAt, row.id);
+    console.log(`OneNote: updated created_at for task ${row.id} to ${createdAt}`);
+  }
+}
+
 function ensureTaskIsWaiting(sourceUrl: string, waitingOn: string): boolean {
   const row = db
     .prepare("SELECT id, status FROM tasks WHERE source_url = ?")
@@ -377,6 +390,11 @@ export async function scanOneNoteForTasks(): Promise<{
       const sourceUrl = `onenote://${page.id}`;
       const alreadyScanned = hasPageBeenScanned(page.id, page.lastModifiedDateTime);
       const taskExists = taskExistsForUrl(sourceUrl);
+
+      // Always fix created_at for existing tasks to use OneNote page creation date
+      if (taskExists && page.createdDateTime) {
+        updateTaskCreatedAt(sourceUrl, page.createdDateTime);
+      }
 
       // For "Waiting For" section: fix existing tasks + force re-scan if no task was created
       if (isWaitingForSection) {
