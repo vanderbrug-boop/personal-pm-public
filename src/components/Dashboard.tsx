@@ -235,7 +235,10 @@ export function Dashboard() {
     <div
       ref={scrollRef}
       className="flex flex-col pb-20 h-[100dvh] overflow-y-auto"
-      style={{ overscrollBehavior: "none" }}
+      style={{
+        overscrollBehavior: "none",
+        WebkitOverflowScrolling: "touch",
+      }}
     >
       {/* Pull to refresh indicator */}
       <div

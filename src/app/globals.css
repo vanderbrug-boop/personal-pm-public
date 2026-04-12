@@ -86,7 +86,9 @@
 }
 
 html, body {
-  overscroll-behavior: none;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior-y: none;
 }
 
 body {

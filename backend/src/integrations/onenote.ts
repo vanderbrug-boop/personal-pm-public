@@ -374,18 +374,18 @@ export async function scanOneNoteForTasks(): Promise<{
 
     for (const page of pages) {
       const sourceUrl = `onenote://${page.id}`;
+      const alreadyScanned = hasPageBeenScanned(page.id, page.lastModifiedDateTime);
+      const taskExists = taskExistsForUrl(sourceUrl);
 
-      // For "Waiting For" section, always check existing tasks have correct status
-      if (isWaitingForSection && taskExistsForUrl(sourceUrl)) {
-        ensureTaskIsWaiting(sourceUrl, "Someone");
-        // Still skip re-extraction if page hasn't changed
-        if (hasPageBeenScanned(page.id, page.lastModifiedDateTime)) {
-          continue;
+      // For "Waiting For" section: fix existing tasks + force re-scan if no task was created
+      if (isWaitingForSection) {
+        if (taskExists) {
+          ensureTaskIsWaiting(sourceUrl, "Someone");
+          if (alreadyScanned) continue;
         }
-      }
-
-      // Skip pages that haven't changed since last scan
-      if (hasPageBeenScanned(page.id, page.lastModifiedDateTime)) {
+        // If page was scanned but no task exists, force re-scan by NOT skipping
+        // (fall through to extraction below)
+      } else if (alreadyScanned) {
         continue;
       }
 
