@@ -8,9 +8,9 @@ import {
   scanSlackMessages,
 } from "./integrations/slack.js";
 import {
-  isMicrosoftConnected,
   syncWorkCalendar,
   scanEmails,
+  preferredMicrosoftProvider,
 } from "./integrations/microsoft-graph.js";
 import {
   isOneNoteConnected,
@@ -39,11 +39,14 @@ export function startCronJobs() {
 
   // Sync Microsoft work calendar every 15 minutes
   cron.schedule("*/15 * * * *", async () => {
-    if (!isMicrosoftConnected()) return;
+    const provider = preferredMicrosoftProvider();
+    if (!provider) return;
 
     try {
-      const result = await syncWorkCalendar();
-      console.log(`[cron] Microsoft calendar sync: ${result.synced} events`);
+      const result = await syncWorkCalendar(provider);
+      console.log(
+        `[cron] Microsoft calendar sync (${provider}): ${result.synced} events`
+      );
     } catch (err) {
       console.error("[cron] Microsoft calendar sync failed:", err);
     }
@@ -65,12 +68,13 @@ export function startCronJobs() {
 
   // Scan Outlook email every 30 minutes during work hours (8am-7pm PT, weekdays)
   cron.schedule("*/30 8-19 * * 1-5", async () => {
-    if (!isMicrosoftConnected()) return;
+    const provider = preferredMicrosoftProvider();
+    if (!provider) return;
 
     try {
-      const result = await scanEmails();
+      const result = await scanEmails(provider);
       console.log(
-        `[cron] Email scan: ${result.messagesScanned} messages, ${result.tasksCreated} new tasks`
+        `[cron] Email scan (${provider}): ${result.messagesScanned} messages, ${result.tasksCreated} new tasks`
       );
     } catch (err) {
       console.error("[cron] Email scan failed:", err);

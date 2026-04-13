@@ -14,7 +14,7 @@ import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
-import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
+import { isMicrosoftConnected, syncWorkCalendar, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 
@@ -209,14 +209,15 @@ app.post("/api/sync", async (c) => {
     }
   }
 
-  if (isMicrosoftConnected()) {
+  const msProviderSync = preferredMicrosoftProvider();
+  if (msProviderSync) {
     try {
-      results.microsoftCal = await syncWorkCalendar();
+      results.microsoftCal = await syncWorkCalendar(msProviderSync);
     } catch (err) {
       results.microsoftCal = { error: String(err) };
     }
     try {
-      results.email = await scanEmails();
+      results.email = await scanEmails(msProviderSync);
     } catch (err) {
       results.email = { error: String(err) };
     }

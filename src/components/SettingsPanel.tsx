@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { api } from "@/lib/api";
+import { MicrosoftConnect } from "./MicrosoftConnect";
 
 interface IntegrationInfo {
   connected: boolean;
@@ -200,6 +201,17 @@ export function SettingsPanel({ open, onClose, onCalendarChanged }: SettingsPane
           >
             {syncing ? "Syncing..." : "Sync now"}
           </button>
+
+          {/* Microsoft 365 — no-admin-consent connect flow */}
+          <div className="mt-5">
+            <h3
+              className="uppercase tracking-wider font-semibold mb-2"
+              style={{ fontSize: 10, color: "var(--text-tertiary)" }}
+            >
+              Microsoft 365 (device code)
+            </h3>
+            <MicrosoftConnect />
+          </div>
 
           {/* Calendar Preferences */}
           {calPrefs.length > 0 && (

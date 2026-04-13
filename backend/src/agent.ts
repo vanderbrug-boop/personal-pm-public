@@ -3,7 +3,7 @@ import type { Tool, ToolUnion, MessageParam, ContentBlockParam, ToolResultBlockP
 import db from "./db.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar, syncCalendarForDate } from "./integrations/google-calendar.js";
-import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails } from "./integrations/microsoft-graph.js";
+import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
@@ -472,11 +472,12 @@ async function executeToolCall(
     }
 
     case "scan_email": {
-      if (!isMicrosoftConnected()) {
-        return JSON.stringify({ error: "Microsoft/Outlook is not connected. Visit /auth/microsoft to authorize." });
+      const msProvider = preferredMicrosoftProvider();
+      if (!msProvider) {
+        return JSON.stringify({ error: "Microsoft/Outlook is not connected. Visit /auth/microsoft or /auth/microsoft-public/start to authorize." });
       }
       try {
-        const result = await scanEmails();
+        const result = await scanEmails(msProvider);
         console.log(`Chat agent: triggered email scan — ${result.tasksCreated} new tasks`);
         if (result.tasksCreated > 0) {
           curateFocusList().catch(() => {});
@@ -598,10 +599,11 @@ async function executeToolCall(
           results.google = { error: err instanceof Error ? err.message : String(err) };
         }
       }
-      if (isMicrosoftConnected()) {
+      const msProv = preferredMicrosoftProvider();
+      if (msProv) {
         try {
-          const m = await syncWorkCalendar();
-          results.microsoft = { synced: m.synced };
+          const m = await syncWorkCalendar(msProv);
+          results.microsoft = { synced: m.synced, provider: msProv };
         } catch (err) {
           results.microsoft = { error: err instanceof Error ? err.message : String(err) };
         }
@@ -627,8 +629,9 @@ async function executeToolCall(
       if (isGoogleConnected()) {
         try { await syncCalendarForDate(date); } catch {}
       }
-      if (isMicrosoftConnected()) {
-        try { await syncWorkCalendarForDate(date); } catch {}
+      const msProviderGC = preferredMicrosoftProvider();
+      if (msProviderGC) {
+        try { await syncWorkCalendarForDate(date, msProviderGC); } catch {}
       }
 
       // Query events from DB

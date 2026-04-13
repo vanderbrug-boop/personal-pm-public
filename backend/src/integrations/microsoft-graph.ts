@@ -4,6 +4,17 @@ import { getTodayBoundsPT, getTodayPT, ptToUTC } from "../timezone.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
+/**
+ * "microsoft"      — AcuraStem Azure AD app registration (requires admin consent).
+ *                    Uses MS_CLIENT_ID + MS_CLIENT_SECRET + MS_TENANT_ID.
+ * "microsoft_pkce" — No-admin-consent path using a pre-consented public client
+ *                    (e.g. Microsoft Graph PowerShell). Device code flow, no secret.
+ *                    Uses MS_PUBLIC_CLIENT_ID + MS_PUBLIC_SCOPES.
+ */
+export type MSProvider = "microsoft" | "microsoft_pkce";
+
+const DEFAULT_SCOPES = "Mail.Read Calendars.Read User.Read offline_access";
+
 function getConfig() {
   const clientId = process.env.MS_CLIENT_ID;
   const clientSecret = process.env.MS_CLIENT_SECRET;
@@ -19,13 +30,28 @@ function getConfig() {
   return { clientId, clientSecret, tenantId, redirectUri };
 }
 
-export async function syncWorkCalendarForDate(date: string): Promise<{ synced: number }> {
+function getPublicConfig() {
+  const clientId = process.env.MS_PUBLIC_CLIENT_ID;
+  const scopes = process.env.MS_PUBLIC_SCOPES || DEFAULT_SCOPES;
+  if (!clientId) {
+    throw new Error(
+      "MS_PUBLIC_CLIENT_ID must be set to use the public-client Microsoft flow"
+    );
+  }
+  return { clientId, scopes };
+}
+
+export async function syncWorkCalendarForDate(
+  date: string,
+  provider: MSProvider = "microsoft"
+): Promise<{ synced: number }> {
   const dayStartUTC = ptToUTC(`${date}T00:00:00`);
   const dayEndUTC = ptToUTC(`${date}T23:59:59`);
 
   const data = await graphGet(
     `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
-    { Prefer: 'outlook.timezone="America/Los_Angeles"' }
+    { Prefer: 'outlook.timezone="America/Los_Angeles"' },
+    provider
   );
 
   const events = data.value || [];
@@ -64,6 +90,24 @@ export function isMicrosoftConnected(): boolean {
     .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft'")
     .get();
   return !!row;
+}
+
+export function isMicrosoftPublicConnected(): boolean {
+  const row = db
+    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft_pkce'")
+    .get();
+  return !!row;
+}
+
+/**
+ * Prefers the admin-consent flow (full corporate privileges) when present,
+ * otherwise falls back to the public-client device-code flow. Returns null
+ * when neither path is authorized.
+ */
+export function preferredMicrosoftProvider(): MSProvider | null {
+  if (isMicrosoftConnected()) return "microsoft";
+  if (isMicrosoftPublicConnected()) return "microsoft_pkce";
+  return null;
 }
 
 export function getAuthUrl(): string {
@@ -147,10 +191,10 @@ export async function handleCallback(code: string): Promise<void> {
   console.log("Microsoft OAuth tokens stored successfully");
 }
 
-async function getAccessToken(): Promise<string> {
+async function getAccessToken(provider: MSProvider = "microsoft"): Promise<string> {
   const tokenRow = db
-    .prepare("SELECT * FROM oauth_tokens WHERE provider = 'microsoft'")
-    .get() as
+    .prepare("SELECT * FROM oauth_tokens WHERE provider = ?")
+    .get(provider) as
     | {
         access_token: string;
         refresh_token: string | null;
@@ -160,7 +204,11 @@ async function getAccessToken(): Promise<string> {
     | undefined;
 
   if (!tokenRow) {
-    throw new Error("Microsoft not connected — visit /auth/microsoft to authorize");
+    const hint =
+      provider === "microsoft_pkce"
+        ? "visit /auth/microsoft-public/start to authorize"
+        : "visit /auth/microsoft to authorize";
+    throw new Error(`Microsoft (${provider}) not connected — ${hint}`);
   }
 
   // Check if token is expired (with 5 min buffer)
@@ -168,8 +216,7 @@ async function getAccessToken(): Promise<string> {
     const expiresAt = new Date(tokenRow.expires_at).getTime();
     const now = Date.now();
     if (now > expiresAt - 5 * 60 * 1000) {
-      // Token expired or about to expire — refresh it
-      return refreshAccessToken(tokenRow.refresh_token, tokenRow.tenant_id);
+      return refreshAccessToken(provider, tokenRow.refresh_token, tokenRow.tenant_id);
     }
   }
 
@@ -177,23 +224,42 @@ async function getAccessToken(): Promise<string> {
 }
 
 async function refreshAccessToken(
+  provider: MSProvider,
   refreshToken: string | null,
   tenantId: string | null
 ): Promise<string> {
   if (!refreshToken) {
-    throw new Error("No refresh token — re-authorize at /auth/microsoft");
+    const hint =
+      provider === "microsoft_pkce"
+        ? "re-authorize at /auth/microsoft-public/start"
+        : "re-authorize at /auth/microsoft";
+    throw new Error(`No refresh token — ${hint}`);
   }
 
-  const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
-  const tenant = tenantId || configTenantId;
+  let body: URLSearchParams;
+  let tenant: string;
 
-  const body = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
-    scope: "Mail.Read Calendars.Read User.Read offline_access",
-  });
+  if (provider === "microsoft_pkce") {
+    const { clientId, scopes } = getPublicConfig();
+    // Public client device code flow uses `common` (or whatever tenant was used at sign-in).
+    tenant = tenantId || "common";
+    body = new URLSearchParams({
+      client_id: clientId,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+      scope: scopes,
+    });
+  } else {
+    const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
+    tenant = tenantId || configTenantId;
+    body = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+      scope: DEFAULT_SCOPES,
+    });
+  }
 
   const res = await fetch(
     `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
@@ -206,7 +272,7 @@ async function refreshAccessToken(
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Token refresh failed: ${err}`);
+    throw new Error(`Token refresh failed (${provider}): ${err}`);
   }
 
   const tokens = await res.json();
@@ -216,22 +282,32 @@ async function refreshAccessToken(
     : null;
 
   db.prepare(
-    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ? WHERE provider = 'microsoft'`
-  ).run(tokens.access_token, tokens.refresh_token || null, expiresAt, now);
+    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ? WHERE provider = ?`
+  ).run(
+    tokens.access_token,
+    tokens.refresh_token || null,
+    expiresAt,
+    now,
+    provider
+  );
 
-  console.log("Microsoft access token refreshed");
+  console.log(`Microsoft access token refreshed (${provider})`);
   return tokens.access_token;
 }
 
-async function graphGet(path: string, extraHeaders?: Record<string, string>): Promise<any> {
-  const token = await getAccessToken();
+async function graphGet(
+  path: string,
+  extraHeaders?: Record<string, string>,
+  provider: MSProvider = "microsoft"
+): Promise<any> {
+  const token = await getAccessToken(provider);
   const res = await fetch(`${GRAPH_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}`, ...extraHeaders },
   });
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Graph API error (${res.status}): ${err}`);
+    throw new Error(`Graph API error (${res.status}, ${provider}): ${err}`);
   }
 
   return res.json();
@@ -255,7 +331,9 @@ function emailTaskExists(sourceUrl: string): boolean {
   return !!row;
 }
 
-export async function scanEmails(): Promise<{
+export async function scanEmails(
+  provider: MSProvider = "microsoft"
+): Promise<{
   messagesScanned: number;
   tasksCreated: number;
 }> {
@@ -270,7 +348,9 @@ export async function scanEmails(): Promise<{
     "subject,from,bodyPreview,receivedDateTime,webLink,isRead";
 
   const data = await graphGet(
-    `/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=${selectFields}&$filter=${filterQuery}`
+    `/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=${selectFields}&$filter=${filterQuery}`,
+    undefined,
+    provider
   );
 
   const messages = data.value || [];
@@ -368,7 +448,9 @@ export async function scanEmails(): Promise<{
 
 // ---- Work Calendar Sync ----
 
-export async function syncWorkCalendar(): Promise<{ synced: number }> {
+export async function syncWorkCalendar(
+  provider: MSProvider = "microsoft"
+): Promise<{ synced: number }> {
   // Register Microsoft calendar in preferences
   db.prepare(`
     INSERT INTO calendar_preferences (calendar_id, calendar_name, provider, visible)
@@ -388,7 +470,8 @@ export async function syncWorkCalendar(): Promise<{ synced: number }> {
 
   const data = await graphGet(
     `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
-    { Prefer: 'outlook.timezone="America/Los_Angeles"' }
+    { Prefer: 'outlook.timezone="America/Los_Angeles"' },
+    provider
   );
 
   const events = data.value || [];

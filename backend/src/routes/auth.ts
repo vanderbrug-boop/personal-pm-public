@@ -13,6 +13,10 @@ import {
   getMicrosoftSyncStatus,
 } from "../integrations/microsoft-graph.js";
 import {
+  startDeviceCodeAuth,
+  getPublicConnectionStatus,
+} from "../integrations/microsoft-graph-public.js";
+import {
   getOneNoteAuthUrl,
   handleOneNoteCallback,
   isOneNoteConnected,
@@ -110,8 +114,8 @@ auth.get("/microsoft/callback", async (c) => {
   try {
     await handleMsCallback(code);
 
-    // Trigger initial calendar sync
-    const result = await syncWorkCalendar();
+    // Trigger initial calendar sync (admin-consent flow just completed)
+    const result = await syncWorkCalendar("microsoft");
 
     const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
     return c.html(`
@@ -135,6 +139,30 @@ auth.get("/microsoft/callback", async (c) => {
 // GET /auth/microsoft/status — check connection status
 auth.get("/microsoft/status", (c) => {
   return c.json(getMicrosoftSyncStatus());
+});
+
+// ---- Microsoft public-client (device code, no admin consent) ----
+
+// GET /auth/microsoft-public/start — kick off device code flow
+auth.get("/microsoft-public/start", async (c) => {
+  try {
+    const data = await startDeviceCodeAuth();
+    return c.json({
+      user_code: data.user_code,
+      verification_uri: data.verification_uri,
+      expires_in: data.expires_in,
+      message: data.message,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Device code error";
+    console.error("Microsoft device code error:", msg);
+    return c.json({ error: msg }, 500);
+  }
+});
+
+// GET /auth/microsoft-public/status — connection + in-flight device-code state
+auth.get("/microsoft-public/status", (c) => {
+  return c.json(getPublicConnectionStatus());
 });
 
 // ---- OneNote OAuth (personal Microsoft account) ----

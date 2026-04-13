@@ -75,6 +75,8 @@ export function CalendarView({ events, onEventTap }: CalendarViewProps) {
     setHiddenIds((prev) => new Set([...prev, id]));
   }, []);
 
+  const [showCollapsed, setShowCollapsed] = useState(false);
+
   if (events.length === 0) {
     return (
       <section className="px-4 py-2">
@@ -155,9 +157,7 @@ export function CalendarView({ events, onEventTap }: CalendarViewProps) {
     visibleEvents.push(event);
   }
 
-  const [showCollapsed, setShowCollapsed] = useState(false);
   const hasCollapsed = collapsedEvents.length > 0;
-  const allCollapsed = visibleEvents.length === 0 && collapsedEvents.length > 0;
 
   // Build summary label
   function buildSummaryLabel(): string {
@@ -183,8 +183,8 @@ export function CalendarView({ events, onEventTap }: CalendarViewProps) {
         Today
       </h2>
       <div className="rounded-[12px] border-thin overflow-hidden">
-        {/* Collapsed summary bar */}
-        {!allCollapsed && hasCollapsed && !showCollapsed && (
+        {/* Collapsed summary bar (shown whenever there are collapsed events and they're not expanded) */}
+        {hasCollapsed && !showCollapsed && (
           <button
             onClick={() => setShowCollapsed(true)}
             className="w-full flex items-center gap-2 px-3 py-2 transition-colors hover:bg-[var(--bg-tertiary)] active:bg-[var(--bg-tertiary)]"
@@ -206,7 +206,7 @@ export function CalendarView({ events, onEventTap }: CalendarViewProps) {
         )}
 
         {/* Expanded collapsed events (dimmed) */}
-        {!allCollapsed && hasCollapsed && showCollapsed && (
+        {hasCollapsed && showCollapsed && (
           <>
             <button
               onClick={() => setShowCollapsed(false)}
@@ -239,20 +239,6 @@ export function CalendarView({ events, onEventTap }: CalendarViewProps) {
             ))}
           </>
         )}
-
-        {/* All-collapsed fallback: show everything dimmed */}
-        {allCollapsed &&
-          collapsedEvents.map((event, i) => (
-            <SwipeableEvent
-              key={event.id}
-              event={event}
-              showBorder={i > 0}
-              dimmed={true}
-              onEventTap={onEventTap}
-              onHide={hideEvent}
-              isHidden={hiddenIds.has(event.id)}
-            />
-          ))}
 
         {/* Visible (upcoming, non-all-day) events */}
         {visibleEvents.map((event, i) => (
@@ -296,47 +282,80 @@ function SwipeableEvent({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const startXRef = useRef(0);
+  const startYRef = useRef(0);
   const currentXRef = useRef(0);
   const isDraggingRef = useRef(false);
+  const lockedAxisRef = useRef<"h" | "v" | null>(null);
   const [translateX, setTranslateX] = useState(0);
   const [swiping, setSwiping] = useState(false);
 
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    startXRef.current = e.touches[0].clientX;
-    currentXRef.current = 0;
-    isDraggingRef.current = false;
-    setSwiping(false);
-  }, []);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
 
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    const deltaX = e.touches[0].clientX - startXRef.current;
-    // Only allow left swipe
-    if (deltaX < -10) {
-      isDraggingRef.current = true;
-      setSwiping(true);
-      const clamped = Math.max(deltaX, -120);
-      currentXRef.current = clamped;
-      setTranslateX(clamped);
-    }
-  }, []);
-
-  const handleTouchEnd = useCallback(() => {
-    if (!isDraggingRef.current) {
-      setTranslateX(0);
+    const onStart = (e: TouchEvent) => {
+      startXRef.current = e.touches[0].clientX;
+      startYRef.current = e.touches[0].clientY;
+      currentXRef.current = 0;
+      isDraggingRef.current = false;
+      lockedAxisRef.current = null;
       setSwiping(false);
-      return;
-    }
+    };
 
-    if (currentXRef.current < -80) {
-      // Swipe threshold reached — hide
-      setTranslateX(-400);
-      setTimeout(() => onHide(event.id), 200);
-    } else {
-      // Snap back
-      setTranslateX(0);
-    }
-    isDraggingRef.current = false;
-    setSwiping(false);
+    const onMove = (e: TouchEvent) => {
+      const deltaX = e.touches[0].clientX - startXRef.current;
+      const deltaY = e.touches[0].clientY - startYRef.current;
+
+      // Lock axis on first significant movement
+      if (!lockedAxisRef.current) {
+        if (Math.abs(deltaX) < 8 && Math.abs(deltaY) < 8) return;
+        lockedAxisRef.current = Math.abs(deltaX) > Math.abs(deltaY) ? "h" : "v";
+      }
+
+      if (lockedAxisRef.current !== "h") return;
+
+      // Only allow left swipe
+      if (deltaX < 0) {
+        // Prevent vertical scroll from stealing the gesture
+        if (e.cancelable) e.preventDefault();
+        isDraggingRef.current = true;
+        setSwiping(true);
+        const clamped = Math.max(deltaX, -120);
+        currentXRef.current = clamped;
+        setTranslateX(clamped);
+      }
+    };
+
+    const onEnd = () => {
+      if (!isDraggingRef.current) {
+        setTranslateX(0);
+        setSwiping(false);
+        lockedAxisRef.current = null;
+        return;
+      }
+
+      if (currentXRef.current < -60) {
+        setTranslateX(-400);
+        setTimeout(() => onHide(event.id), 200);
+      } else {
+        setTranslateX(0);
+      }
+      isDraggingRef.current = false;
+      setSwiping(false);
+      lockedAxisRef.current = null;
+    };
+
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
   }, [event.id, onHide]);
 
   return (
@@ -367,9 +386,6 @@ function SwipeableEvent({
           transform: `translateX(${translateX}px)`,
           transition: swiping ? "none" : "transform 0.2s ease-out",
         }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
         onClick={() => {
           if (!isDraggingRef.current) {
             onEventTap?.(title, time);
