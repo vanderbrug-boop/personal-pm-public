@@ -64,29 +64,69 @@ export async function extractTasks(
 ): Promise<ExtractedTask[]> {
   const anthropic = getClient();
 
-  const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-20250514",
-    max_tokens: 2048,
-    system: EXTRACTION_SYSTEM_PROMPT + `\n\nToday's date is ${new Date().toISOString().split("T")[0]}.`,
-    messages: [
-      {
-        role: "user",
-        content: `Extract action items from the following ${source} text:\n\n${rawText}`,
-      },
-    ],
-  });
+  // Retry with exponential backoff on 429/529 (rate-limit / overloaded).
+  // Deep email scans fan out many Claude calls in a short window, which
+  // reliably hits overloaded_error during peak times.
+  const MAX_ATTEMPTS = 5;
+  let lastErr: unknown = null;
 
-  const responseText =
-    message.content[0].type === "text" ? message.content[0].text : "";
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    try {
+      const message = await anthropic.messages.create({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 2048,
+        system:
+          EXTRACTION_SYSTEM_PROMPT +
+          `\n\nToday's date is ${new Date().toISOString().split("T")[0]}.`,
+        messages: [
+          {
+            role: "user",
+            content: `Extract action items from the following ${source} text:\n\n${rawText}`,
+          },
+        ],
+      });
 
-  try {
-    const tasks: ExtractedTask[] = JSON.parse(responseText);
-    if (!Array.isArray(tasks)) return [];
-    return tasks;
-  } catch {
-    console.error("Failed to parse Claude response:", responseText);
-    return [];
+      const responseText =
+        message.content[0].type === "text" ? message.content[0].text : "";
+
+      // Strip markdown fences in case Claude wrapped the JSON
+      const cleaned = responseText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```\s*$/i, "")
+        .trim();
+
+      try {
+        const tasks: ExtractedTask[] = JSON.parse(cleaned);
+        if (!Array.isArray(tasks)) return [];
+        return tasks;
+      } catch {
+        console.error("Failed to parse Claude response:", responseText);
+        return [];
+      }
+    } catch (err: unknown) {
+      lastErr = err;
+      const status =
+        (err as { status?: number })?.status ??
+        (err as { response?: { status?: number } })?.response?.status;
+      // Only retry on transient errors
+      if (status === 429 || status === 529 || status === 503 || status === 500) {
+        const delayMs = Math.min(
+          30_000,
+          1000 * 2 ** attempt + Math.floor(Math.random() * 500)
+        );
+        console.warn(
+          `[extract] Claude ${status} (attempt ${attempt + 1}/${MAX_ATTEMPTS}), retrying in ${delayMs}ms`
+        );
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw err;
+    }
   }
+
+  console.error("[extract] All retries exhausted:", lastErr);
+  return [];
 }
 
 // ─── Chat Agent ─────────────────────────────────────────────────────────────

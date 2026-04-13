@@ -524,6 +524,11 @@ export async function scanEmails(
       } catch (err) {
         console.error("[email-scan] Claude extraction failed:", err);
       }
+
+      // Breathe between chunks so we don't stampede the Claude API.
+      if (start + CHUNK < relevantMessages.length) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
     }
   }
 

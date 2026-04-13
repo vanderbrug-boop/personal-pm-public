@@ -121,11 +121,13 @@ export function initDb() {
     db.exec(
       `ALTER TABLE calendar_events ADD COLUMN ms_event_id TEXT`
     );
-    db.exec(
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ms_event_id ON calendar_events(ms_event_id) WHERE ms_event_id IS NOT NULL`
-    );
     console.log("Migration: added ms_event_id column to calendar_events");
   }
+  // Always ensure the unique index exists — older DBs added the column
+  // without the index, which breaks ON CONFLICT(ms_event_id) upserts.
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_ms_event_id ON calendar_events(ms_event_id) WHERE ms_event_id IS NOT NULL`
+  );
 
   // Add tenant_id to oauth_tokens if not present
   const tokenCols = db
