@@ -35,6 +35,7 @@ export interface ApiTask {
   notes: string | null;
   snoozed_until: string | null;
   source_context: string | null;
+  ms_message_id: string | null;
   _focus_score?: number;
 }
 
