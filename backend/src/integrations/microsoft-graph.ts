@@ -581,6 +581,12 @@ export async function syncWorkCalendar(
 
   const events = data?.value || [];
   console.log(`[ms-calendar] Graph returned ${events.length} events`);
+  // Dump the first 3 raw events (truncated) so we can see exactly what Graph is sending
+  for (const e of events.slice(0, 3)) {
+    console.log(
+      `[ms-calendar]   raw: subject=${JSON.stringify(e.subject)} isAllDay=${e.isAllDay} start=${JSON.stringify(e.start)} end=${JSON.stringify(e.end)}`
+    );
+  }
   let synced = 0;
 
   const upsertStmt = db.prepare(`
@@ -599,7 +605,12 @@ export async function syncWorkCalendar(
   `);
 
   for (const event of events) {
-    if (!event.subject) continue;
+    if (!event.subject) {
+      console.log(
+        `[ms-calendar]   SKIP (no subject) id=${event.id} start=${JSON.stringify(event.start)} isAllDay=${event.isAllDay}`
+      );
+      continue;
+    }
 
     let startTimeStr: string;
     let endTimeStr: string;

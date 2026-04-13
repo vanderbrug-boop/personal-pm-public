@@ -275,10 +275,9 @@ app.get("/api/status", (c) => {
   });
 });
 
-app.post("/api/sync", async (c) => {
+async function runSync(deep: boolean) {
   const results: Record<string, unknown> = {};
   let totalTasksCreated = 0;
-  const deep = c.req.query("deep") === "true";
 
   const tallyTasksCreated = (r: unknown) => {
     if (r && typeof r === "object" && "tasksCreated" in r) {
@@ -340,7 +339,18 @@ app.post("/api/sync", async (c) => {
     }
   }
 
-  return c.json({ synced: true, tasksCreated: totalTasksCreated, results });
+  return { synced: true, tasksCreated: totalTasksCreated, results };
+}
+
+app.post("/api/sync", async (c) => {
+  const deep = c.req.query("deep") === "true";
+  return c.json(await runSync(deep));
+});
+
+// GET alias so Marcel can trigger a deep sync from the browser address bar.
+app.get("/api/sync", async (c) => {
+  const deep = c.req.query("deep") === "true";
+  return c.json(await runSync(deep));
 });
 
 // Initialize database, push notifications, start cron jobs, and start server
