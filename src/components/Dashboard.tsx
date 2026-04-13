@@ -87,6 +87,32 @@ export function Dashboard() {
     }
   }, [refresh, refreshCalendar]);
 
+  // Sync-on-focus: when the PWA comes back to the foreground (tab focus,
+  // visibility change, or iOS "pageshow" from the bfcache), kick a refresh
+  // so deletions in Google/Outlook/Slack show up within seconds instead of
+  // waiting for the next 15-min cron tick. Cooldown: 20s between triggers
+  // so quickly alt-tabbing doesn't hammer the backend.
+  const lastFocusSyncRef = useRef<number>(0);
+  useEffect(() => {
+    const COOLDOWN_MS = 20_000;
+    const maybeSync = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < COOLDOWN_MS) return;
+      lastFocusSyncRef.current = now;
+      handleRefresh();
+    };
+    document.addEventListener("visibilitychange", maybeSync);
+    window.addEventListener("focus", maybeSync);
+    // iOS Safari restores from bfcache on back-nav — fires pageshow, not focus
+    window.addEventListener("pageshow", maybeSync);
+    return () => {
+      document.removeEventListener("visibilitychange", maybeSync);
+      window.removeEventListener("focus", maybeSync);
+      window.removeEventListener("pageshow", maybeSync);
+    };
+  }, [handleRefresh]);
+
   // Push notifications
   const pushNotifications = usePushNotifications();
 
