@@ -342,15 +342,31 @@ async function runSync(deep: boolean) {
   return { synced: true, tasksCreated: totalTasksCreated, results };
 }
 
-app.post("/api/sync", async (c) => {
+// Fire-and-forget: sync can take several minutes when Claude API is
+// overloaded (529 retries) or the inbox is deep. Return immediately so the
+// browser / PWA doesn't hang; progress is visible in Railway logs and
+// subsequent calls to /api/status + /api/calendar/debug.
+function kickoffSync(deep: boolean) {
+  runSync(deep)
+    .then((r) => {
+      console.log(`[sync] Completed — tasksCreated=${r.tasksCreated}`);
+    })
+    .catch((err) => {
+      console.error("[sync] Failed:", err);
+    });
+}
+
+app.post("/api/sync", (c) => {
   const deep = c.req.query("deep") === "true";
-  return c.json(await runSync(deep));
+  kickoffSync(deep);
+  return c.json({ started: true, deep });
 });
 
 // GET alias so Marcel can trigger a deep sync from the browser address bar.
-app.get("/api/sync", async (c) => {
+app.get("/api/sync", (c) => {
   const deep = c.req.query("deep") === "true";
-  return c.json(await runSync(deep));
+  kickoffSync(deep);
+  return c.json({ started: true, deep });
 });
 
 // Initialize database, push notifications, start cron jobs, and start server

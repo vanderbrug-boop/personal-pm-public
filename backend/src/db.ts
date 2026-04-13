@@ -125,8 +125,14 @@ export function initDb() {
   }
   // Always ensure the unique index exists — older DBs added the column
   // without the index, which breaks ON CONFLICT(ms_event_id) upserts.
+  // Use a FULL (non-partial) unique index because SQLite requires the
+  // upsert's conflict target to match exactly, and ON CONFLICT(ms_event_id)
+  // won't match a partial index with a WHERE clause. SQLite allows multiple
+  // NULLs in a UNIQUE column, so Google rows (which have NULL ms_event_id)
+  // continue to work fine.
+  db.exec(`DROP INDEX IF EXISTS idx_ms_event_id`);
   db.exec(
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_ms_event_id ON calendar_events(ms_event_id) WHERE ms_event_id IS NOT NULL`
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_ms_event_id ON calendar_events(ms_event_id)`
   );
 
   // Add tenant_id to oauth_tokens if not present
