@@ -232,6 +232,10 @@ interface Page {
   title: string;
   createdDateTime: string;
   lastModifiedDateTime: string;
+  links?: {
+    oneNoteClientUrl?: { href?: string };
+    oneNoteWebUrl?: { href?: string };
+  };
 }
 
 async function listNotebooks(): Promise<Notebook[]> {
@@ -248,7 +252,7 @@ async function getNotebookSections(notebookId: string): Promise<Section[]> {
 
 async function getSectionPages(sectionId: string): Promise<Page[]> {
   const data = await graphGet(
-    `/me/onenote/sections/${sectionId}/pages?$select=id,title,createdDateTime,lastModifiedDateTime&$orderby=lastModifiedDateTime desc&$top=50`
+    `/me/onenote/sections/${sectionId}/pages?$select=id,title,createdDateTime,lastModifiedDateTime,links&$orderby=lastModifiedDateTime desc&$top=50`
   );
   return data.value || [];
 }
@@ -310,30 +314,45 @@ function hasPageBeenScanned(pageId: string, lastModified: string): boolean {
   return !!row;
 }
 
-function taskExistsForUrl(sourceUrl: string): boolean {
+function taskExistsForPage(pageId: string): boolean {
+  // Match either the new (ms_message_id) or legacy (onenote://<id>) form.
   const row = db
-    .prepare("SELECT id FROM tasks WHERE source_url = ?")
-    .get(sourceUrl);
+    .prepare(
+      `SELECT id FROM tasks
+       WHERE source = 'onenote'
+         AND (ms_message_id = ? OR source_url = ?)`
+    )
+    .get(pageId, `onenote://${pageId}`);
   return !!row;
 }
 
-function updateTaskCreatedAt(sourceUrl: string, createdAt: string): void {
+function updateTaskCreatedAtForPage(pageId: string, createdAt: string): void {
   const row = db
-    .prepare("SELECT id, created_at FROM tasks WHERE source_url = ?")
-    .get(sourceUrl) as { id: string; created_at: string } | undefined;
+    .prepare(
+      `SELECT id, created_at FROM tasks
+       WHERE source = 'onenote'
+         AND (ms_message_id = ? OR source_url = ?)`
+    )
+    .get(pageId, `onenote://${pageId}`) as
+    | { id: string; created_at: string }
+    | undefined;
   if (!row) return;
-  // Only update if created_at looks like a scan timestamp (within last 7 days)
-  // and the page creation date is older
   if (createdAt < row.created_at) {
     db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run(createdAt, row.id);
     console.log(`OneNote: updated created_at for task ${row.id} to ${createdAt}`);
   }
 }
 
-function ensureTaskIsWaiting(sourceUrl: string, waitingOn: string): boolean {
+function ensureTaskIsWaitingForPage(pageId: string, waitingOn: string): boolean {
   const row = db
-    .prepare("SELECT id, status FROM tasks WHERE source_url = ?")
-    .get(sourceUrl) as { id: string; status: string } | undefined;
+    .prepare(
+      `SELECT id, status FROM tasks
+       WHERE source = 'onenote'
+         AND (ms_message_id = ? OR source_url = ?)`
+    )
+    .get(pageId, `onenote://${pageId}`) as
+    | { id: string; status: string }
+    | undefined;
   if (!row) return false;
   if (row.status !== "waiting") {
     db.prepare(
@@ -394,13 +413,31 @@ export async function scanOneNoteForTasks(): Promise<{
     const pages = await getSectionPages(section.id);
 
     for (const page of pages) {
-      const sourceUrl = `onenote://${page.id}`;
+      // Prefer the OneNote app deep-link (onenote:https://...) over the web
+      // URL. Fall back to the legacy synthetic form if Graph didn't return
+      // the links block (shouldn't happen with $select=links).
+      const sourceUrl =
+        page.links?.oneNoteClientUrl?.href ||
+        page.links?.oneNoteWebUrl?.href ||
+        `onenote://${page.id}`;
       const alreadyScanned = hasPageBeenScanned(page.id, page.lastModifiedDateTime);
-      const taskExists = taskExistsForUrl(sourceUrl);
+      const taskExists = taskExistsForPage(page.id);
 
       // Always fix created_at for existing tasks to use OneNote page creation date
       if (taskExists && page.createdDateTime) {
-        updateTaskCreatedAt(sourceUrl, page.createdDateTime);
+        updateTaskCreatedAtForPage(page.id, page.createdDateTime);
+      }
+
+      // Upgrade legacy tasks (source_url = "onenote://<page_id>") to the
+      // real oneNoteClientUrl so the ✉️/📓 chip opens the note in OneNote.
+      if (taskExists && sourceUrl.startsWith("onenote:https://")) {
+        db.prepare(
+          `UPDATE tasks
+           SET source_url = ?
+           WHERE source = 'onenote'
+             AND (ms_message_id = ? OR source_url = ?)
+             AND source_url LIKE 'onenote://%'`
+        ).run(sourceUrl, page.id, `onenote://${page.id}`);
       }
 
       // For "Waiting For" and action sections: fix existing tasks + force re-scan
@@ -408,7 +445,7 @@ export async function scanOneNoteForTasks(): Promise<{
       // title-only page). This makes title-as-task fallback self-healing.
       if (isWaitingForSection) {
         if (taskExists) {
-          ensureTaskIsWaiting(sourceUrl, "Someone");
+          ensureTaskIsWaitingForPage(page.id, "Someone");
           if (alreadyScanned) continue;
         }
         // Fall through to extraction
@@ -457,9 +494,12 @@ export async function scanOneNoteForTasks(): Promise<{
 
             for (const task of extracted) {
               // If a task already exists for this page, update it if needed
-              if (taskExistsForUrl(sourceUrl)) {
+              if (taskExistsForPage(page.id)) {
                 if (isWaitingForSection) {
-                  ensureTaskIsWaiting(sourceUrl, task.waiting_on || "Someone");
+                  ensureTaskIsWaitingForPage(
+                    page.id,
+                    task.waiting_on || "Someone"
+                  );
                 }
                 continue;
               }
@@ -476,8 +516,8 @@ export async function scanOneNoteForTasks(): Promise<{
               const createdAt = page.createdDateTime || now;
 
               db.prepare(
-                `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, 'onenote', ?, ?, ?, ?, ?)`
+                `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, ms_message_id, due_date, waiting_on, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 'onenote', ?, ?, ?, ?, ?, ?)`
               ).run(
                 crypto.randomUUID(),
                 task.title,
@@ -486,6 +526,7 @@ export async function scanOneNoteForTasks(): Promise<{
                 task.priority,
                 status,
                 sourceUrl,
+                page.id,
                 task.due_date || null,
                 waitingOn,
                 createdAt,
@@ -507,7 +548,7 @@ export async function scanOneNoteForTasks(): Promise<{
         if (
           tasksCreated === 0 &&
           (isActionSection || isWaitingForSection) &&
-          !taskExistsForUrl(sourceUrl) &&
+          !taskExistsForPage(page.id) &&
           page.title &&
           page.title.trim().length > 2
         ) {
@@ -523,8 +564,8 @@ export async function scanOneNoteForTasks(): Promise<{
           const waitingOn = isWaitingForSection ? "Someone" : null;
 
           db.prepare(
-            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'medium', ?, 'onenote', ?, NULL, ?, ?, ?)`
+            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, ms_message_id, due_date, waiting_on, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'medium', ?, 'onenote', ?, ?, NULL, ?, ?, ?)`
           ).run(
             crypto.randomUUID(),
             page.title.trim(),
@@ -532,6 +573,7 @@ export async function scanOneNoteForTasks(): Promise<{
             category,
             status,
             sourceUrl,
+            page.id,
             waitingOn,
             createdAt,
             now

@@ -355,7 +355,24 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
                   href={task.source_url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // iOS standalone PWAs sometimes swallow target=_blank,
+                    // trapping the link in an in-app webview that doesn't
+                    // share cookies with Safari/Outlook — so the user
+                    // re-authenticates and lands nowhere. Forcing
+                    // window.open breaks out to the system browser, which
+                    // in turn hands off to the installed app via Universal
+                    // Links when possible.
+                    const isStandalone =
+                      typeof window !== "undefined" &&
+                      (window.matchMedia?.("(display-mode: standalone)").matches ||
+                        (window.navigator as { standalone?: boolean }).standalone);
+                    if (isStandalone && task.source_url) {
+                      e.preventDefault();
+                      window.open(task.source_url, "_blank", "noopener,noreferrer");
+                    }
+                  }}
                   className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 hover:underline"
                   style={{
                     fontSize: 11,

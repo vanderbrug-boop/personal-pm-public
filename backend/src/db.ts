@@ -211,6 +211,31 @@ export function initDb() {
     console.log("Migration: added ms_message_id column to tasks");
   }
 
+  // One-shot backfill: populate ms_message_id for OneNote tasks whose legacy
+  // source_url is the synthetic "onenote://<page_id>" form. New OneNote tasks
+  // store the Graph oneNoteClientUrl in source_url and keep the page id in
+  // ms_message_id for dedup.
+  const legacyOneNote = db
+    .prepare(
+      `SELECT id, source_url FROM tasks
+       WHERE source = 'onenote'
+         AND ms_message_id IS NULL
+         AND source_url LIKE 'onenote://%'`
+    )
+    .all() as Array<{ id: string; source_url: string }>;
+  if (legacyOneNote.length > 0) {
+    const update = db.prepare(
+      `UPDATE tasks SET ms_message_id = ? WHERE id = ?`
+    );
+    for (const row of legacyOneNote) {
+      const pageId = row.source_url.replace(/^onenote:\/\//, "");
+      update.run(pageId, row.id);
+    }
+    console.log(
+      `Migration: backfilled ms_message_id for ${legacyOneNote.length} legacy OneNote task(s)`
+    );
+  }
+
   // Create task_interactions table for behavioral learning
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_interactions (
