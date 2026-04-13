@@ -362,6 +362,42 @@ app.post("/api/sync", (c) => {
   return c.json({ started: true, deep });
 });
 
+// Debug: dump ms_message_id coverage + sample source_urls for email tasks
+app.get("/api/debug/email-tasks", (c) => {
+  const rows = db
+    .prepare(
+      `SELECT id, title, status, ms_message_id, source_url
+       FROM tasks
+       WHERE source = 'email'
+       ORDER BY created_at DESC
+       LIMIT 50`
+    )
+    .all() as Array<{
+    id: string;
+    title: string;
+    status: string;
+    ms_message_id: string | null;
+    source_url: string | null;
+  }>;
+  const total = rows.length;
+  const withId = rows.filter((r) => r.ms_message_id).length;
+  return c.json({
+    total,
+    withMsMessageId: withId,
+    withoutMsMessageId: total - withId,
+    tasks: rows.map((r) => ({
+      id: r.id,
+      title: r.title.slice(0, 80),
+      status: r.status,
+      has_ms_message_id: !!r.ms_message_id,
+      ms_message_id_preview: r.ms_message_id
+        ? r.ms_message_id.slice(0, 40) + "…"
+        : null,
+      source_url_preview: r.source_url ? r.source_url.slice(0, 80) + "…" : null,
+    })),
+  });
+});
+
 // GET alias so Marcel can trigger a deep sync from the browser address bar.
 app.get("/api/sync", (c) => {
   const deep = c.req.query("deep") === "true";
