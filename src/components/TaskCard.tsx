@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { ApiTask } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
 import type { LifeArea } from "@/lib/types";
@@ -80,6 +80,29 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
   const urgency = getUrgency(task);
   const category = task.category as LifeArea;
   const [completing, setCompleting] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
+  useEffect(() => {
+    const nav = window.navigator as { standalone?: boolean };
+    const standalone =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      !!nav.standalone;
+    setIsStandalone(standalone);
+  }, []);
+
+  // Build the best source href for this device: in standalone PWA on iOS,
+  // custom URL schemes (ms-outlook:, slack:, onenote:) hand off directly
+  // to the installed app without going through Safari, which avoids the
+  // auth-loop trap where an in-app webview can't complete Outlook login.
+  function resolveSourceHref(): string | null {
+    if (!task.source_url) return null;
+    if (isStandalone && task.source === "email" && task.ms_message_id) {
+      return `ms-outlook://emails/open?ItemID=${encodeURIComponent(
+        task.ms_message_id
+      )}`;
+    }
+    return task.source_url;
+  }
+  const sourceHref = resolveSourceHref();
   const [swipeX, setSwipeX] = useState(0);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -350,35 +373,12 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
             })()}
 
             {SOURCE_ICONS[task.source] && (
-              task.source_url ? (
+              sourceHref ? (
                 <a
-                  href={task.source_url}
-                  target="_blank"
+                  href={sourceHref}
+                  target={sourceHref.startsWith("http") ? "_blank" : undefined}
                   rel="noreferrer noopener"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    // In iOS standalone PWAs, tapping an https Outlook
-                    // link loads inside an in-app webview that doesn't
-                    // share cookies with the Outlook iOS app — auth
-                    // succeeds but the mail page never resolves. The
-                    // ms-outlook:// scheme hands off directly to the
-                    // Outlook app without going through Safari at all.
-                    const isStandalone =
-                      typeof window !== "undefined" &&
-                      (window.matchMedia?.("(display-mode: standalone)").matches ||
-                        (window.navigator as { standalone?: boolean }).standalone);
-                    if (
-                      isStandalone &&
-                      task.source === "email" &&
-                      task.ms_message_id
-                    ) {
-                      e.preventDefault();
-                      const deepLink = `ms-outlook://emails/open?ItemID=${encodeURIComponent(
-                        task.ms_message_id
-                      )}`;
-                      window.location.href = deepLink;
-                    }
-                  }}
+                  onClick={(e) => e.stopPropagation()}
                   className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 hover:underline"
                   style={{
                     fontSize: 11,
