@@ -71,15 +71,55 @@ export function SettingsPanel({ open, onClose, onCalendarChanged }: SettingsPane
 
   const handleSync = async () => {
     setSyncing(true);
+    // Snapshot current sync timestamps — the backend /api/sync is
+    // fire-and-forget, so we watch /api/status until one of them advances
+    // before clearing the "Syncing..." indicator.
+    const before = JSON.stringify(
+      Object.fromEntries(
+        Object.entries(status?.integrations ?? {}).map(([k, v]) => [
+          k,
+          [v.lastSync, v.lastCalSync, v.lastEmailSync],
+        ])
+      )
+    );
     try {
       await api.triggerSync();
-      await fetchStatus();
-      onCalendarChanged?.();
-    } catch {
-      // silently fail
-    } finally {
+    } catch (err) {
+      console.error("[sync] triggerSync failed:", err);
       setSyncing(false);
+      return;
     }
+
+    const started = Date.now();
+    const poll = async (): Promise<void> => {
+      try {
+        const data = await api.getStatus();
+        setStatus(data);
+        const after = JSON.stringify(
+          Object.fromEntries(
+            Object.entries(data.integrations).map(([k, v]) => [
+              k,
+              [v.lastSync, v.lastCalSync, v.lastEmailSync],
+            ])
+          )
+        );
+        if (after !== before) {
+          onCalendarChanged?.();
+          setSyncing(false);
+          return;
+        }
+      } catch (err) {
+        console.error("[sync] poll failed:", err);
+      }
+      if (Date.now() - started > 90_000) {
+        // Safety timeout — give up waiting but still refresh
+        onCalendarChanged?.();
+        setSyncing(false);
+        return;
+      }
+      setTimeout(poll, 3000);
+    };
+    setTimeout(poll, 2000);
   };
 
   const toggleCalendar = async (calId: string, currentVisible: boolean) => {
