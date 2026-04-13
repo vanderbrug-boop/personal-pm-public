@@ -5,6 +5,7 @@ import {
   MAX_FILE_BYTES,
 } from "./ms-text-extract.js";
 import {
+  isMicrosoftConnected,
   isMicrosoftPublicConnected,
 } from "./microsoft-graph.js";
 import { fetchDriveItemByShareUrl } from "./ms-sharepoint.js";
@@ -83,7 +84,7 @@ async function processAttachments(
       summary.referenceUrl = att.sourceUrl;
       // Try to fetch the linked SharePoint/OneDrive file via the public-client
       // path (requires Files.Read.All + Sites.Read.All).
-      if (att.sourceUrl && isMicrosoftPublicConnected()) {
+      if (att.sourceUrl && (isMicrosoftConnected() || isMicrosoftPublicConnected())) {
         try {
           const item = await fetchDriveItemByShareUrl(att.sourceUrl);
           if (item.text) {
@@ -98,7 +99,7 @@ async function processAttachments(
         }
       } else {
         summary.skipped =
-          "Reference attachment (SharePoint/OneDrive link) — connect Microsoft 365 public client to fetch content";
+          "Reference attachment (SharePoint/OneDrive link) — connect Microsoft 365 to fetch content";
       }
       results.push(summary);
       continue;

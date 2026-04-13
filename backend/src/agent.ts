@@ -888,7 +888,7 @@ async function executeToolCall(
     }
 
     case "search_sharepoint": {
-      if (!isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
         return JSON.stringify({
           error:
             "Microsoft 365 public-client not connected. Visit /auth/microsoft-public/start to authorize with Files.Read.All + Sites.Read.All scopes.",
@@ -926,7 +926,7 @@ async function executeToolCall(
     }
 
     case "get_drive_item_content": {
-      if (!isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
         return JSON.stringify({
           error:
             "Microsoft 365 public-client not connected. Can't read drive items.",

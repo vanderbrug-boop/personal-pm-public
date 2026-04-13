@@ -13,7 +13,7 @@ const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
  */
 export type MSProvider = "microsoft" | "microsoft_pkce";
 
-const DEFAULT_SCOPES = "Mail.Read Calendars.Read User.Read offline_access";
+const DEFAULT_SCOPES = "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read User.Read offline_access";
 
 function getConfig() {
   const clientId = process.env.MS_CLIENT_ID;
@@ -112,7 +112,7 @@ export function preferredMicrosoftProvider(): MSProvider | null {
 
 export function getAuthUrl(): string {
   const { clientId, tenantId, redirectUri } = getConfig();
-  const scopes = "Mail.Read Calendars.Read User.Read offline_access";
+  const scopes = "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read User.Read offline_access";
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -134,7 +134,7 @@ export async function handleCallback(code: string): Promise<void> {
     code,
     redirect_uri: redirectUri,
     grant_type: "authorization_code",
-    scope: "Mail.Read Calendars.Read User.Read offline_access",
+    scope: "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read User.Read offline_access",
   });
 
   const res = await fetch(
@@ -193,6 +193,20 @@ export async function handleCallback(code: string): Promise<void> {
 
 export async function getAccessTokenPublic(): Promise<string> {
   return getAccessToken("microsoft_pkce");
+}
+
+/**
+ * Returns an access token from the preferred Microsoft provider (admin
+ * consent first, then device-code fallback). Throws if neither is set up.
+ */
+export async function getPreferredAccessToken(): Promise<string> {
+  const provider = preferredMicrosoftProvider();
+  if (!provider) {
+    throw new Error(
+      "No Microsoft provider connected — authorize /auth/microsoft or /auth/microsoft-public/start"
+    );
+  }
+  return getAccessToken(provider);
 }
 
 async function getAccessToken(provider: MSProvider = "microsoft"): Promise<string> {

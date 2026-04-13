@@ -1,15 +1,15 @@
 /**
  * SharePoint + OneDrive access via the no-admin-consent public-client path.
- * Requires Files.Read.All + Sites.Read.All scopes on the microsoft_pkce
- * token — set MS_PUBLIC_SCOPES accordingly and re-authorize at
- * /auth/microsoft-public/start after changing scopes.
+ * Requires Files.Read.All + Sites.Read.All scopes. Uses the preferred
+ * Microsoft provider (admin-consent `microsoft` first, falling back to
+ * the `microsoft_pkce` device-code path).
  *
  * Uses Microsoft Graph's unified /search/query endpoint, which hits both
  * the user's OneDrive and any SharePoint sites they can see, ranked by
  * relevance.
  */
 
-import { graphGet } from "./microsoft-graph.js";
+import { graphGet, preferredMicrosoftProvider } from "./microsoft-graph.js";
 import {
   extractTextFromBuffer,
   truncateText,
@@ -19,13 +19,11 @@ import {
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
 async function getPublicToken(): Promise<string> {
-  // Reuse microsoft-graph.ts's token pipeline. It lazily refreshes.
-  // We need the raw access token to hit non-GET endpoints (/search/query is POST)
-  // and to download file content from arbitrary URLs, so we shell out to the same
-  // refresh-aware getter by making a throwaway GET first.
-  // Cleaner: read directly from DB and call refresh ourselves.
-  const { getAccessTokenPublic } = await import("./microsoft-graph.js");
-  return getAccessTokenPublic();
+  // Prefer the admin-consent token if present (broader scopes, enterprise
+  // Files.Read.All + Sites.Read.All), fall back to the device-code
+  // public-client token otherwise.
+  const { getPreferredAccessToken } = await import("./microsoft-graph.js");
+  return getPreferredAccessToken();
 }
 
 export interface DriveItemHit {
@@ -177,7 +175,7 @@ export async function getDriveItemContent(
   const meta = (await graphGet(
     `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`,
     undefined,
-    "microsoft_pkce"
+    preferredMicrosoftProvider() || "microsoft_pkce"
   )) as {
     name?: string;
     size?: number;
@@ -275,7 +273,7 @@ export async function fetchDriveItemByShareUrl(url: string): Promise<{
   const meta = (await graphGet(
     `/shares/${shareId}/driveItem`,
     undefined,
-    "microsoft_pkce"
+    preferredMicrosoftProvider() || "microsoft_pkce"
   )) as {
     id?: string;
     name?: string;
