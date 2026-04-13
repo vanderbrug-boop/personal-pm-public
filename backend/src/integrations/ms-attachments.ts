@@ -1,5 +1,8 @@
 import { graphGet, type MSProvider } from "./microsoft-graph.js";
-// @ts-expect-error — pdf-parse has no bundled types
+// pdf-parse v1.1.1's index.js runs a test fixture at module load, which
+// crashes at startup (ENOENT) when loaded from ESM. Import the library
+// file directly to bypass that debug harness.
+// @ts-expect-error — pdf-parse has no bundled types for the subpath
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import mammoth from "mammoth";
 
