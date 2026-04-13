@@ -203,6 +203,13 @@ export function initDb() {
     db.exec(`ALTER TABLE tasks ADD COLUMN source_context TEXT`);
     console.log("Migration: added source_context column to tasks");
   }
+  if (!taskColNames.includes("ms_message_id")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN ms_message_id TEXT`);
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_tasks_ms_message_id ON tasks(ms_message_id)`
+    );
+    console.log("Migration: added ms_message_id column to tasks");
+  }
 
   // Create task_interactions table for behavioral learning
   db.exec(`

@@ -336,6 +336,7 @@ function emailTaskExists(sourceUrl: string): boolean {
 }
 
 interface RawMessage {
+  id: string;
   subject: string;
   from: string;
   to: string;
@@ -366,6 +367,7 @@ async function fetchInboxMessages(
         .filter(Boolean)
         .join(", ");
       out.push({
+        id: msg.id,
         subject: msg.subject || "(no subject)",
         from:
           msg.from?.emailAddress?.name ||
@@ -407,6 +409,7 @@ async function fetchSentMessages(
           .filter(Boolean)
           .join(", ");
         out.push({
+          id: msg.id,
           subject: msg.subject || "(no subject)",
           from: "Marcel (you)",
           to: toList,
@@ -499,8 +502,9 @@ export async function scanEmails(
 
         for (let i = 0; i < extracted.length; i++) {
           const task = extracted[i];
-          const sourceUrl =
-            chunk[Math.min(i, chunk.length - 1)]?.webLink || "";
+          const sourceMsg = chunk[Math.min(i, chunk.length - 1)];
+          const sourceUrl = sourceMsg?.webLink || "";
+          const sourceMsgId = sourceMsg?.id || null;
 
           if (sourceUrl && emailTaskExists(sourceUrl)) continue;
 
@@ -508,8 +512,8 @@ export async function scanEmails(
           const status = task.waiting_on ? "waiting" : "open";
 
           db.prepare(
-            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?)`
+            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, ms_message_id, due_date, waiting_on, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?, ?)`
           ).run(
             crypto.randomUUID(),
             task.title,
@@ -518,6 +522,7 @@ export async function scanEmails(
             task.priority,
             status,
             sourceUrl,
+            sourceMsgId,
             task.due_date || null,
             task.waiting_on || null,
             now,
@@ -542,10 +547,155 @@ export async function scanEmails(
      VALUES (?, ?, ?, ?)`
   ).run(crypto.randomUUID(), messages.length, tasksCreated, latestEmailTime);
 
+  // Reconcile: close open email-sourced tasks whose underlying message
+  // has been moved out of the inbox (treat archive/delete as "handled").
+  let reconciled = 0;
+  try {
+    reconciled = await reconcileArchivedEmailTasks(provider);
+  } catch (err) {
+    console.error("[email-scan] reconciliation failed:", err);
+  }
+
   console.log(
-    `[email-scan] done — inbox:${inbox.length} sent:${sent.length} new:${relevantMessages.length} tasks:${tasksCreated}`
+    `[email-scan] done — inbox:${inbox.length} sent:${sent.length} new:${relevantMessages.length} tasks:${tasksCreated} autoClosed:${reconciled}`
   );
   return { messagesScanned: messages.length, tasksCreated };
+}
+
+/**
+ * For every open email-sourced task, check whether the source message
+ * still lives in the inbox. If Graph says it's been moved (archive,
+ * deleted, any other folder) we auto-complete the task — Marcel's rule:
+ * archived = handled.
+ *
+ * For tasks created before ms_message_id existed, we first try to
+ * back-fill the id via Graph $search on the subject line.
+ */
+async function reconcileArchivedEmailTasks(
+  provider: MSProvider
+): Promise<number> {
+  // Inbox folder id (stable per-mailbox, cache per-call)
+  let inboxId: string;
+  try {
+    const inbox = await graphGet(
+      "/me/mailFolders/inbox?$select=id",
+      undefined,
+      provider
+    );
+    inboxId = inbox?.id;
+    if (!inboxId) return 0;
+  } catch (err) {
+    console.error("[email-reconcile] couldn't fetch inbox id:", err);
+    return 0;
+  }
+
+  const openEmailTasks = db
+    .prepare(
+      `SELECT id, title, source_url, ms_message_id
+       FROM tasks
+       WHERE source = 'email'
+         AND status IN ('open','in_progress','waiting')`
+    )
+    .all() as Array<{
+    id: string;
+    title: string;
+    source_url: string | null;
+    ms_message_id: string | null;
+  }>;
+
+  if (openEmailTasks.length === 0) return 0;
+
+  console.log(
+    `[email-reconcile] checking ${openEmailTasks.length} open email task(s)`
+  );
+
+  let closed = 0;
+  for (const task of openEmailTasks) {
+    let messageId = task.ms_message_id;
+
+    // Back-fill for tasks created before ms_message_id was stored
+    if (!messageId) {
+      messageId = await resolveMessageIdBySubject(task.title, provider);
+      if (messageId) {
+        db.prepare(
+          `UPDATE tasks SET ms_message_id = ? WHERE id = ?`
+        ).run(messageId, task.id);
+      }
+    }
+
+    if (!messageId) {
+      // Couldn't find a message — leave the task alone
+      continue;
+    }
+
+    // Check where the message currently lives
+    try {
+      const msg = await graphGet(
+        `/me/messages/${encodeURIComponent(messageId)}?$select=parentFolderId`,
+        undefined,
+        provider
+      );
+      const parent = msg?.parentFolderId;
+      if (parent && parent !== inboxId) {
+        const now = new Date().toISOString();
+        db.prepare(
+          `UPDATE tasks
+           SET status = 'done',
+               completed_at = ?,
+               updated_at = ?,
+               notes = COALESCE(notes || char(10), '') || 'Auto-closed: source email moved out of inbox'
+           WHERE id = ?`
+        ).run(now, now, task.id);
+        closed++;
+        console.log(
+          `[email-reconcile] closed task "${task.title.slice(0, 60)}" (moved out of inbox)`
+        );
+      }
+    } catch (err) {
+      const errStr = err instanceof Error ? err.message : String(err);
+      // Graph 404 → message deleted. Treat as handled.
+      if (/404|ErrorItemNotFound|not found/i.test(errStr)) {
+        const now = new Date().toISOString();
+        db.prepare(
+          `UPDATE tasks
+           SET status = 'done',
+               completed_at = ?,
+               updated_at = ?,
+               notes = COALESCE(notes || char(10), '') || 'Auto-closed: source email no longer exists'
+           WHERE id = ?`
+        ).run(now, now, task.id);
+        closed++;
+      } else {
+        console.error(
+          `[email-reconcile] lookup failed for task ${task.id}:`,
+          errStr
+        );
+      }
+    }
+  }
+
+  return closed;
+}
+
+async function resolveMessageIdBySubject(
+  subject: string,
+  provider: MSProvider
+): Promise<string | null> {
+  // Graph $search scans the whole mailbox (inbox + archive + sent), which
+  // is what we want — we're trying to find the message regardless of
+  // where it currently lives.
+  const q = subject.replace(/"/g, '\\"').slice(0, 120);
+  if (!q.trim()) return null;
+  try {
+    const data = await graphGet(
+      `/me/messages?$search=${encodeURIComponent(`"${q}"`)}&$top=1&$select=id`,
+      undefined,
+      provider
+    );
+    return data?.value?.[0]?.id || null;
+  } catch {
+    return null;
+  }
 }
 
 // ---- Work Calendar Sync ----

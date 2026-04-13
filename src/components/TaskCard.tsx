@@ -350,18 +350,37 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
             })()}
 
             {SOURCE_ICONS[task.source] && (
-              <span
-                className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5"
-                style={{
-                  fontSize: 11,
-                  backgroundColor: "var(--bg-tertiary)",
-                  color: "var(--text-tertiary)",
-                }}
-                title={`From ${SOURCE_ICONS[task.source].label}`}
-              >
-                <span style={{ fontSize: 10 }}>{SOURCE_ICONS[task.source].icon}</span>
-                {SOURCE_ICONS[task.source].label}
-              </span>
+              task.source_url ? (
+                <a
+                  href={task.source_url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 hover:underline"
+                  style={{
+                    fontSize: 11,
+                    backgroundColor: "var(--bg-tertiary)",
+                    color: "var(--text-tertiary)",
+                  }}
+                  title={`Open source ${SOURCE_ICONS[task.source].label}`}
+                >
+                  <span style={{ fontSize: 10 }}>{SOURCE_ICONS[task.source].icon}</span>
+                  {SOURCE_ICONS[task.source].label}
+                </a>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5"
+                  style={{
+                    fontSize: 11,
+                    backgroundColor: "var(--bg-tertiary)",
+                    color: "var(--text-tertiary)",
+                  }}
+                  title={`From ${SOURCE_ICONS[task.source].label}`}
+                >
+                  <span style={{ fontSize: 10 }}>{SOURCE_ICONS[task.source].icon}</span>
+                  {SOURCE_ICONS[task.source].label}
+                </span>
+              )
             )}
 
             {task.status === "waiting" && task.waiting_on && (
