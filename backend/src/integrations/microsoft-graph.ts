@@ -191,6 +191,10 @@ export async function handleCallback(code: string): Promise<void> {
   console.log("Microsoft OAuth tokens stored successfully");
 }
 
+export async function getAccessTokenPublic(): Promise<string> {
+  return getAccessToken("microsoft_pkce");
+}
+
 async function getAccessToken(provider: MSProvider = "microsoft"): Promise<string> {
   const tokenRow = db
     .prepare("SELECT * FROM oauth_tokens WHERE provider = ?")

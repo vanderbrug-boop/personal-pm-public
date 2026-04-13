@@ -5,6 +5,8 @@ import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar, syncCalendarForDate } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { getEventAttachments, getMessageAttachments, searchMessages } from "./integrations/ms-attachments.js";
+import { searchDriveItems, getDriveItemContent } from "./integrations/ms-sharepoint.js";
+import { isMicrosoftPublicConnected } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
@@ -148,7 +150,8 @@ When Marcel asks you to do something:
 - You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
 - You can snooze tasks (hide temporarily) or defer them to someday/maybe — use these when Marcel says "not now", "remind me later", "someday", etc.
 - You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
-- You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments. If the event has a referenceAttachment (SharePoint/OneDrive link), tell Marcel you can see the filename but can't fetch SharePoint content yet.
+- You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments.
+- You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -380,6 +383,44 @@ const CHAT_TOOLS: ToolUnion[] = [
         },
       },
       required: ["query"],
+    },
+  },
+  {
+    name: "search_sharepoint",
+    description:
+      "Search SharePoint and OneDrive for documents by free-text query. Returns hits with drive_id + item_id so you can fetch content with get_drive_item_content. Use when Marcel asks to find a deck, CV, report, or any document that may live in SharePoint or OneDrive. Requires Microsoft 365 public-client (device code) to be connected.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        query: {
+          type: "string",
+          description: "Free-text search (name, keyword, person)",
+        },
+        top: {
+          type: "number",
+          description: "Max results (default 15)",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "get_drive_item_content",
+    description:
+      "Fetch and extract text from a SharePoint/OneDrive file. Call search_sharepoint first to get drive_id and item_id.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        drive_id: {
+          type: "string",
+          description: "The drive_id from a search_sharepoint hit",
+        },
+        item_id: {
+          type: "string",
+          description: "The item_id from a search_sharepoint hit",
+        },
+      },
+      required: ["drive_id", "item_id"],
     },
   },
   {
@@ -842,6 +883,70 @@ async function executeToolCall(
         console.error("Chat agent: get_email_attachments failed:", err);
         return JSON.stringify({
           error: `Failed to fetch attachments: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "search_sharepoint": {
+      if (!isMicrosoftPublicConnected()) {
+        return JSON.stringify({
+          error:
+            "Microsoft 365 public-client not connected. Visit /auth/microsoft-public/start to authorize with Files.Read.All + Sites.Read.All scopes.",
+        });
+      }
+      const query = toolInput.query as string;
+      const top = (toolInput.top as number) || 15;
+      try {
+        const hits = await searchDriveItems(query, top);
+        console.log(
+          `Chat agent: sharepoint search "${query}" → ${hits.length} hits`
+        );
+        return JSON.stringify({
+          query,
+          count: hits.length,
+          hits: hits.map((h) => ({
+            drive_id: h.driveId,
+            item_id: h.id,
+            name: h.name,
+            source: h.source,
+            sharepoint_site: h.sharepointSiteName,
+            web_url: h.webUrl,
+            last_modified: h.lastModifiedAt,
+            size: h.size,
+            content_type: h.contentType,
+            summary: h.summary,
+          })),
+        });
+      } catch (err) {
+        console.error("Chat agent: search_sharepoint failed:", err);
+        return JSON.stringify({
+          error: `SharePoint search failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_drive_item_content": {
+      if (!isMicrosoftPublicConnected()) {
+        return JSON.stringify({
+          error:
+            "Microsoft 365 public-client not connected. Can't read drive items.",
+        });
+      }
+      const driveId = toolInput.drive_id as string;
+      const itemId = toolInput.item_id as string;
+      if (!driveId || !itemId) {
+        return JSON.stringify({ error: "drive_id and item_id are required" });
+      }
+      try {
+        const result = await getDriveItemContent(driveId, itemId);
+        console.log(
+          `Chat agent: fetched drive item "${result.name}" (${result.size} bytes)`
+        );
+        return JSON.stringify(result);
+      } catch (err) {
+        console.error("Chat agent: get_drive_item_content failed:", err);
+        return JSON.stringify({
+          error: `Drive item fetch failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }

@@ -1,16 +1,13 @@
 import { graphGet, type MSProvider } from "./microsoft-graph.js";
-// pdf-parse v1.1.1's index.js runs a test fixture at module load, which
-// crashes at startup (ENOENT) when loaded from ESM. Import the library
-// file directly to bypass that debug harness.
-// @ts-expect-error — pdf-parse has no bundled types for the subpath
-import pdfParse from "pdf-parse/lib/pdf-parse.js";
-import mammoth from "mammoth";
-
-// Hard cap on content we'll pull into Claude's context per attachment.
-// Large CVs / decks are routine; PDFs > 5 MB are usually scans / images
-// and text extraction is unlikely to help anyway.
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
-const MAX_EXTRACTED_CHARS = 20_000;
+import {
+  extractTextFromBuffer,
+  truncateText,
+  MAX_FILE_BYTES,
+} from "./ms-text-extract.js";
+import {
+  isMicrosoftPublicConnected,
+} from "./microsoft-graph.js";
+import { fetchDriveItemByShareUrl } from "./ms-sharepoint.js";
 
 export interface AttachmentSummary {
   id: string;
@@ -19,7 +16,7 @@ export interface AttachmentSummary {
   size: number;
   kind: "file" | "reference" | "item" | "unknown";
   referenceUrl?: string;
-  /** Extracted text (if we could parse it) — truncated to MAX_EXTRACTED_CHARS */
+  /** Extracted text (if we could parse it) — truncated */
   text?: string;
   /** Why text is missing, if applicable */
   skipped?: string;
@@ -27,8 +24,8 @@ export interface AttachmentSummary {
 
 /**
  * Lists attachments for a calendar event and extracts text from each one.
- * Returns a summary per attachment — the agent gets either parsed text or
- * a clear explanation why it couldn't be read.
+ * Reference attachments (SharePoint/OneDrive links) are resolved via the
+ * public-client drive API if that path is connected.
  */
 export async function getEventAttachments(
   eventId: string,
@@ -84,8 +81,25 @@ async function processAttachments(
 
     if (kind === "reference") {
       summary.referenceUrl = att.sourceUrl;
-      summary.skipped =
-        "Reference attachment (link to SharePoint/OneDrive) — content not fetched";
+      // Try to fetch the linked SharePoint/OneDrive file via the public-client
+      // path (requires Files.Read.All + Sites.Read.All).
+      if (att.sourceUrl && isMicrosoftPublicConnected()) {
+        try {
+          const item = await fetchDriveItemByShareUrl(att.sourceUrl);
+          if (item.text) {
+            summary.text = truncateText(item.text);
+            summary.contentType = item.contentType || summary.contentType;
+            summary.size = item.size || summary.size;
+          } else if (item.skipped) {
+            summary.skipped = `Linked file: ${item.skipped}`;
+          }
+        } catch (err) {
+          summary.skipped = `Reference attachment: link resolution failed — ${err instanceof Error ? err.message : String(err)}`;
+        }
+      } else {
+        summary.skipped =
+          "Reference attachment (SharePoint/OneDrive link) — connect Microsoft 365 public client to fetch content";
+      }
       results.push(summary);
       continue;
     }
@@ -96,8 +110,8 @@ async function processAttachments(
       continue;
     }
 
-    if (summary.size > MAX_ATTACHMENT_BYTES) {
-      summary.skipped = `Attachment too large (${Math.round(summary.size / 1024)} KB; max ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB)`;
+    if (summary.size > MAX_FILE_BYTES) {
+      summary.skipped = `Attachment too large (${Math.round(summary.size / 1024)} KB; max ${MAX_FILE_BYTES / 1024 / 1024} MB)`;
       results.push(summary);
       continue;
     }
@@ -110,12 +124,13 @@ async function processAttachments(
 
     try {
       const buf = Buffer.from(att.contentBytes, "base64");
-      const text = await extractText(summary.name, summary.contentType, buf);
+      const text = await extractTextFromBuffer(
+        summary.name,
+        summary.contentType,
+        buf
+      );
       if (text) {
-        summary.text =
-          text.length > MAX_EXTRACTED_CHARS
-            ? text.slice(0, MAX_EXTRACTED_CHARS) + "\n\n…[truncated]"
-            : text;
+        summary.text = truncateText(text);
       } else {
         summary.skipped = "No text extractor matched content type";
       }
@@ -136,50 +151,9 @@ function classify(odataType?: string): AttachmentSummary["kind"] {
   return "unknown";
 }
 
-async function extractText(
-  filename: string,
-  contentType: string,
-  buf: Buffer
-): Promise<string> {
-  const ext = filename.toLowerCase().split(".").pop() || "";
-  const ct = contentType.toLowerCase();
-
-  // PDF
-  if (ct.includes("pdf") || ext === "pdf") {
-    const result = await pdfParse(buf);
-    return result.text || "";
-  }
-
-  // DOCX
-  if (
-    ct.includes("officedocument.wordprocessingml") ||
-    ext === "docx"
-  ) {
-    const result = await mammoth.extractRawText({ buffer: buf });
-    return result.value || "";
-  }
-
-  // Plain text / markdown / csv / json / html (strip tags crudely)
-  if (
-    ct.startsWith("text/") ||
-    ["txt", "md", "csv", "json", "html", "htm", "log"].includes(ext)
-  ) {
-    const s = buf.toString("utf-8");
-    if (ct.includes("html") || ext === "html" || ext === "htm") {
-      return s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    }
-    return s;
-  }
-
-  // Legacy .doc (not DOCX) — mammoth can't handle, skip
-  // Images — would need OCR, skip
-  return "";
-}
-
 /**
  * Searches Marcel's mailbox for messages matching a free-text query.
- * Uses Graph's $search (KQL). Returns enough headers + preview for the
- * agent to choose a target, plus the message id needed for attachments.
+ * Uses Graph's $search (KQL).
  */
 export interface MessageSearchHit {
   id: string;
@@ -197,9 +171,7 @@ export async function searchMessages(
   provider: MSProvider = "microsoft",
   top: number = 10
 ): Promise<MessageSearchHit[]> {
-  // $search uses KQL — wrap in quotes to treat as phrase search
   const searchParam = encodeURIComponent(`"${query.replace(/"/g, '\\"')}"`);
-  // Graph rejects $orderby with $search; it sorts by relevance natively
   const url = `/me/messages?$search=${searchParam}&$top=${top}&$select=subject,from,toRecipients,bodyPreview,receivedDateTime,webLink,hasAttachments`;
   const data = await graphGet(url, undefined, provider);
 
