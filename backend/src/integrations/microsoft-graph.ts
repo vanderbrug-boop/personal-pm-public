@@ -295,7 +295,7 @@ async function refreshAccessToken(
   return tokens.access_token;
 }
 
-async function graphGet(
+export async function graphGet(
   path: string,
   extraHeaders?: Record<string, string>,
   provider: MSProvider = "microsoft"

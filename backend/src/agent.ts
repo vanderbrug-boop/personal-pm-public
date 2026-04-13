@@ -4,6 +4,7 @@ import db from "./db.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
 import { isGoogleConnected, syncCalendar, syncCalendarForDate } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
+import { getEventAttachments, getMessageAttachments, searchMessages } from "./integrations/ms-attachments.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
@@ -147,6 +148,7 @@ When Marcel asks you to do something:
 - You can sync calendars on demand — if Marcel asks about his schedule, sync first to get the latest
 - You can snooze tasks (hide temporarily) or defer them to someday/maybe — use these when Marcel says "not now", "remind me later", "someday", etc.
 - You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
+- You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments. If the event has a referenceAttachment (SharePoint/OneDrive link), tell Marcel you can see the filename but can't fetch SharePoint content yet.
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -347,6 +349,55 @@ const CHAT_TOOLS: ToolUnion[] = [
     },
   },
   {
+    name: "get_event_attachments",
+    description:
+      "Fetch attachments on a Microsoft (Outlook) calendar event and extract text from PDFs / DOCX / text files. Use this when Marcel asks about a CV, agenda, or document attached to a meeting. The event_id is the ms_event_id shown in the calendar context.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: {
+          type: "string",
+          description: "Microsoft Graph event ID (ms_event_id from calendar context)",
+        },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
+    name: "search_email",
+    description:
+      "Search Marcel's Outlook mailbox by keyword / name / subject. Returns matching messages with their IDs so you can fetch attachments. Use when Marcel asks to find an email or pull a document someone sent.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        query: {
+          type: "string",
+          description: "Free-text search (name, subject, keyword)",
+        },
+        top: {
+          type: "number",
+          description: "Max results (default 10)",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "get_email_attachments",
+    description:
+      "Fetch attachments on a specific Outlook email by its message ID and extract text. Call search_email first to get the message_id.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        message_id: {
+          type: "string",
+          description: "Microsoft Graph message ID",
+        },
+      },
+      required: ["message_id"],
+    },
+  },
+  {
     name: "defer_task",
     description:
       "Defer a task to someday/maybe. Sets priority to low and snoozes it for 30 days (or a custom review date). Use when Marcel says 'not now', 'someday', 'maybe later', or wants to park a task.",
@@ -389,6 +440,8 @@ interface CalendarRow {
   end_time: string;
   calendar_name: string | null;
   category: string;
+  ms_event_id: string | null;
+  provider: string | null;
 }
 
 async function executeToolCall(
@@ -677,7 +730,7 @@ async function executeToolCall(
       // Query events from DB
       const events = db
         .prepare(
-          `SELECT title, start_time, end_time, calendar_name, category
+          `SELECT title, start_time, end_time, calendar_name, category, ms_event_id, provider
            FROM calendar_events
            WHERE start_time >= ? AND start_time < ?
            ORDER BY start_time`
@@ -688,6 +741,8 @@ async function executeToolCall(
         end_time: string;
         calendar_name: string | null;
         category: string;
+        ms_event_id: string | null;
+        provider: string | null;
       }>;
 
       const formatted = events.map((e) => ({
@@ -695,10 +750,100 @@ async function executeToolCall(
         start: formatTimePT(e.start_time),
         end: formatTimePT(e.end_time),
         calendar: e.calendar_name || e.category,
+        ms_event_id: e.ms_event_id,
       }));
 
       console.log(`Chat agent: fetched ${events.length} events for ${date}`);
       return JSON.stringify({ date, events: formatted, count: events.length });
+    }
+
+    case "get_event_attachments": {
+      const eventId = toolInput.event_id as string;
+      const msProv = preferredMicrosoftProvider();
+      if (!msProv) {
+        return JSON.stringify({
+          error: "Microsoft not connected. Can't fetch attachments.",
+        });
+      }
+      try {
+        const atts = await getEventAttachments(eventId, msProv);
+        console.log(
+          `Chat agent: fetched ${atts.length} attachment(s) for event ${eventId.slice(0, 16)}…`
+        );
+        return JSON.stringify({
+          count: atts.length,
+          attachments: atts.map((a) => ({
+            name: a.name,
+            contentType: a.contentType,
+            size: a.size,
+            kind: a.kind,
+            referenceUrl: a.referenceUrl,
+            text: a.text,
+            skipped: a.skipped,
+          })),
+        });
+      } catch (err) {
+        console.error("Chat agent: get_event_attachments failed:", err);
+        return JSON.stringify({
+          error: `Failed to fetch attachments: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "search_email": {
+      const query = toolInput.query as string;
+      const top = (toolInput.top as number) || 10;
+      const msProv = preferredMicrosoftProvider();
+      if (!msProv) {
+        return JSON.stringify({
+          error: "Microsoft not connected. Can't search email.",
+        });
+      }
+      try {
+        const hits = await searchMessages(query, msProv, top);
+        console.log(
+          `Chat agent: email search "${query}" → ${hits.length} hits`
+        );
+        return JSON.stringify({ query, count: hits.length, hits });
+      } catch (err) {
+        console.error("Chat agent: search_email failed:", err);
+        return JSON.stringify({
+          error: `Email search failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_email_attachments": {
+      const messageId = toolInput.message_id as string;
+      const msProv = preferredMicrosoftProvider();
+      if (!msProv) {
+        return JSON.stringify({
+          error: "Microsoft not connected. Can't fetch attachments.",
+        });
+      }
+      try {
+        const atts = await getMessageAttachments(messageId, msProv);
+        console.log(
+          `Chat agent: fetched ${atts.length} attachment(s) for message ${messageId.slice(0, 16)}…`
+        );
+        return JSON.stringify({
+          count: atts.length,
+          attachments: atts.map((a) => ({
+            name: a.name,
+            contentType: a.contentType,
+            size: a.size,
+            kind: a.kind,
+            referenceUrl: a.referenceUrl,
+            text: a.text,
+            skipped: a.skipped,
+          })),
+        });
+      } catch (err) {
+        console.error("Chat agent: get_email_attachments failed:", err);
+        return JSON.stringify({
+          error: `Failed to fetch attachments: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
     }
 
     default:
@@ -735,7 +880,7 @@ function buildContext(): string {
   const { start: todayStart, end: todayEnd } = getTodayBoundsPT();
   const calendarEvents = db
     .prepare(
-      "SELECT title, start_time, end_time, calendar_name, category FROM calendar_events WHERE start_time >= ? AND start_time < ? ORDER BY start_time"
+      "SELECT title, start_time, end_time, calendar_name, category, ms_event_id, provider FROM calendar_events WHERE start_time >= ? AND start_time < ? ORDER BY start_time"
     )
     .all(todayStart, todayEnd) as CalendarRow[];
 
@@ -765,7 +910,8 @@ function buildContext(): string {
     for (const e of calendarEvents) {
       const start = formatTimePT(e.start_time);
       const end = formatTimePT(e.end_time);
-      context += `- ${start}–${end}: ${e.title} (${e.calendar_name || e.category})\n`;
+      const msIdStr = e.ms_event_id ? ` ms_event_id=${e.ms_event_id}` : "";
+      context += `- ${start}–${end}: ${e.title} (${e.calendar_name || e.category})${msIdStr}\n`;
     }
   } else {
     context += "\nNo calendar events today.\n";
