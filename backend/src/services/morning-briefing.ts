@@ -231,7 +231,14 @@ Generate the morning briefing JSON.`;
     const responseText =
       response.content[0].type === "text" ? response.content[0].text : "";
 
-    const parsed = JSON.parse(responseText) as {
+    // Strip markdown code fences if Claude wrapped the JSON (```json ... ```)
+    const cleanedText = responseText
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```\s*$/i, "")
+      .trim();
+
+    const parsed = JSON.parse(cleanedText) as {
       focus_ids: string[];
       reasoning: string;
       nudge: string | null;

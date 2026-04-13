@@ -331,117 +331,210 @@ function emailTaskExists(sourceUrl: string): boolean {
   return !!row;
 }
 
+interface RawMessage {
+  subject: string;
+  from: string;
+  to: string;
+  preview: string;
+  webLink: string;
+  receivedAt: string;
+  direction: "inbound" | "outbound";
+}
+
+async function fetchInboxMessages(
+  provider: MSProvider,
+  sinceTime: string,
+  maxPages: number
+): Promise<RawMessage[]> {
+  const selectFields =
+    "subject,from,toRecipients,bodyPreview,receivedDateTime,webLink,isRead";
+  const filterQuery = `receivedDateTime ge ${sinceTime}`;
+  const out: RawMessage[] = [];
+
+  let url = `/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=${selectFields}&$filter=${filterQuery}`;
+  for (let page = 0; page < maxPages && url; page++) {
+    const data = await graphGet(url, undefined, provider);
+    for (const msg of data.value || []) {
+      const toList = (msg.toRecipients || [])
+        .map((r: { emailAddress?: { name?: string; address?: string } }) =>
+          r.emailAddress?.name || r.emailAddress?.address || ""
+        )
+        .filter(Boolean)
+        .join(", ");
+      out.push({
+        subject: msg.subject || "(no subject)",
+        from:
+          msg.from?.emailAddress?.name ||
+          msg.from?.emailAddress?.address ||
+          "Unknown",
+        to: toList,
+        preview: msg.bodyPreview || "",
+        webLink: msg.webLink || `outlook:${msg.id}`,
+        receivedAt: msg.receivedDateTime,
+        direction: "inbound",
+      });
+    }
+    const next = data["@odata.nextLink"];
+    if (!next) break;
+    url = next.replace("https://graph.microsoft.com/v1.0", "");
+  }
+  return out;
+}
+
+async function fetchSentMessages(
+  provider: MSProvider,
+  sinceTime: string,
+  maxPages: number
+): Promise<RawMessage[]> {
+  const selectFields =
+    "subject,toRecipients,bodyPreview,sentDateTime,webLink";
+  const filterQuery = `sentDateTime ge ${sinceTime}`;
+  const out: RawMessage[] = [];
+
+  let url = `/me/mailFolders/sentitems/messages?$top=50&$orderby=sentDateTime desc&$select=${selectFields}&$filter=${filterQuery}`;
+  for (let page = 0; page < maxPages && url; page++) {
+    try {
+      const data = await graphGet(url, undefined, provider);
+      for (const msg of data.value || []) {
+        const toList = (msg.toRecipients || [])
+          .map((r: { emailAddress?: { name?: string; address?: string } }) =>
+            r.emailAddress?.name || r.emailAddress?.address || ""
+          )
+          .filter(Boolean)
+          .join(", ");
+        out.push({
+          subject: msg.subject || "(no subject)",
+          from: "Marcel (you)",
+          to: toList,
+          preview: msg.bodyPreview || "",
+          webLink: msg.webLink || `outlook:${msg.id}`,
+          receivedAt: msg.sentDateTime,
+          direction: "outbound",
+        });
+      }
+      const next = data["@odata.nextLink"];
+      if (!next) break;
+      url = next.replace("https://graph.microsoft.com/v1.0", "");
+    } catch (err) {
+      console.error("[email-scan] Sent-items fetch failed:", err);
+      break;
+    }
+  }
+  return out;
+}
+
 export async function scanEmails(
-  provider: MSProvider = "microsoft"
+  provider: MSProvider = "microsoft",
+  opts: { deep?: boolean } = {}
 ): Promise<{
   messagesScanned: number;
   tasksCreated: number;
 }> {
   const lastSync = getLastEmailSyncTime();
 
-  // Default to 2 hours ago if first scan
-  const sinceTime =
-    lastSync || new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  // Deep scan OR first-ever scan → look back 30 days. Otherwise delta since last sync.
+  const thirtyDaysAgo = new Date(
+    Date.now() - 30 * 24 * 60 * 60 * 1000
+  ).toISOString();
+  const deep = opts.deep || !lastSync;
+  const sinceTime = deep
+    ? thirtyDaysAgo
+    : lastSync || new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
-  let filterQuery = `receivedDateTime ge ${sinceTime}`;
-  const selectFields =
-    "subject,from,bodyPreview,receivedDateTime,webLink,isRead";
+  const maxPages = deep ? 10 : 2; // up to ~500 inbox + ~500 sent on deep scans
 
-  const data = await graphGet(
-    `/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc&$select=${selectFields}&$filter=${filterQuery}`,
-    undefined,
-    provider
+  console.log(
+    `[email-scan] start (${provider}) deep=${deep} since=${sinceTime}`
   );
 
-  const messages = data.value || [];
+  let inbox: RawMessage[] = [];
+  let sent: RawMessage[] = [];
+  try {
+    inbox = await fetchInboxMessages(provider, sinceTime, maxPages);
+  } catch (err) {
+    console.error("[email-scan] Inbox fetch failed:", err);
+  }
+  try {
+    sent = await fetchSentMessages(provider, sinceTime, maxPages);
+  } catch (err) {
+    console.error("[email-scan] Sent fetch failed:", err);
+  }
+
+  const messages = [...inbox, ...sent];
+
   if (messages.length === 0) {
-    // Log the sync even with no messages
     db.prepare(
       `INSERT INTO email_sync_log (id, messages_scanned, tasks_created, last_email_datetime)
        VALUES (?, 0, 0, ?)`
     ).run(crypto.randomUUID(), sinceTime);
+    console.log(`[email-scan] no messages since ${sinceTime}`);
     return { messagesScanned: 0, tasksCreated: 0 };
   }
 
-  // Build batch text for extraction
-  const relevantMessages: Array<{
-    subject: string;
-    from: string;
-    preview: string;
-    webLink: string;
-    receivedAt: string;
-  }> = [];
-
-  for (const msg of messages) {
-    const webLink = msg.webLink || `outlook:${msg.id}`;
-    if (emailTaskExists(webLink)) continue;
-
-    relevantMessages.push({
-      subject: msg.subject || "(no subject)",
-      from: msg.from?.emailAddress?.name || msg.from?.emailAddress?.address || "Unknown",
-      preview: msg.bodyPreview || "",
-      webLink,
-      receivedAt: msg.receivedDateTime,
-    });
-  }
+  // Dedup against previously-seen emails
+  const relevantMessages = messages.filter((m) => !emailTaskExists(m.webLink));
 
   let tasksCreated = 0;
 
   if (relevantMessages.length > 0 && process.env.ANTHROPIC_API_KEY) {
-    const batchText = relevantMessages
-      .map(
-        (m) =>
-          `[Email from ${m.from}]\nSubject: ${m.subject}\n${m.preview}`
-      )
-      .join("\n\n---\n\n");
+    // Batch in chunks of 20 so Claude isn't overwhelmed on deep scans
+    const CHUNK = 20;
+    for (let start = 0; start < relevantMessages.length; start += CHUNK) {
+      const chunk = relevantMessages.slice(start, start + CHUNK);
+      const batchText = chunk
+        .map((m) => {
+          if (m.direction === "outbound") {
+            return `[Email FROM Marcel TO ${m.to}]\nSubject: ${m.subject}\n${m.preview}`;
+          }
+          return `[Email FROM ${m.from} TO Marcel]\nSubject: ${m.subject}\n${m.preview}`;
+        })
+        .join("\n\n---\n\n");
 
-    try {
-      const extracted = await extractTasks(batchText, "email");
+      try {
+        const extracted = await extractTasks(batchText, "email");
 
-      for (let i = 0; i < extracted.length; i++) {
-        const task = extracted[i];
-        const sourceUrl =
-          relevantMessages[Math.min(i, relevantMessages.length - 1)]?.webLink ||
-          "";
+        for (let i = 0; i < extracted.length; i++) {
+          const task = extracted[i];
+          const sourceUrl =
+            chunk[Math.min(i, chunk.length - 1)]?.webLink || "";
 
-        if (sourceUrl && emailTaskExists(sourceUrl)) continue;
+          if (sourceUrl && emailTaskExists(sourceUrl)) continue;
 
-        const now = new Date().toISOString();
-        const status = task.waiting_on ? "waiting" : "open";
+          const now = new Date().toISOString();
+          const status = task.waiting_on ? "waiting" : "open";
 
-        db.prepare(
-          `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?)`
-        ).run(
-          crypto.randomUUID(),
-          task.title,
-          task.description || null,
-          task.category,
-          task.priority,
-          status,
-          sourceUrl,
-          task.due_date || null,
-          task.waiting_on || null,
-          now,
-          now
-        );
-        tasksCreated++;
+          db.prepare(
+            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?)`
+          ).run(
+            crypto.randomUUID(),
+            task.title,
+            task.description || null,
+            task.category,
+            task.priority,
+            status,
+            sourceUrl,
+            task.due_date || null,
+            task.waiting_on || null,
+            now,
+            now
+          );
+          tasksCreated++;
+        }
+      } catch (err) {
+        console.error("[email-scan] Claude extraction failed:", err);
       }
-    } catch (err) {
-      console.error("Claude extraction failed for emails:", err);
     }
   }
 
-  // Log sync
-  const latestEmailTime =
-    messages[0]?.receivedDateTime || sinceTime;
+  const latestEmailTime = messages[0]?.receivedAt || sinceTime;
   db.prepare(
     `INSERT INTO email_sync_log (id, messages_scanned, tasks_created, last_email_datetime)
      VALUES (?, ?, ?, ?)`
   ).run(crypto.randomUUID(), messages.length, tasksCreated, latestEmailTime);
 
   console.log(
-    `Email scan: ${messages.length} messages, ${tasksCreated} new tasks`
+    `[email-scan] done — inbox:${inbox.length} sent:${sent.length} new:${relevantMessages.length} tasks:${tasksCreated}`
   );
   return { messagesScanned: messages.length, tasksCreated };
 }
@@ -451,6 +544,8 @@ export async function scanEmails(
 export async function syncWorkCalendar(
   provider: MSProvider = "microsoft"
 ): Promise<{ synced: number }> {
+  console.log(`[ms-calendar] syncWorkCalendar start (provider=${provider})`);
+
   // Register Microsoft calendar in preferences
   db.prepare(`
     INSERT INTO calendar_preferences (calendar_id, calendar_name, provider, visible)
@@ -461,20 +556,31 @@ export async function syncWorkCalendar(
   // Check if user has hidden the Microsoft calendar
   const pref = db.prepare("SELECT visible FROM calendar_preferences WHERE calendar_id = 'microsoft-primary'").get() as { visible: number } | undefined;
   if (pref && pref.visible === 0) {
+    console.log("[ms-calendar] skipped — calendar is hidden in preferences");
     return { synced: 0 };
   }
 
   // Use PT boundaries so we fetch the right "today" on UTC servers
   const { start: todayStartISO, end: todayEndISO } = getTodayBoundsPT();
   const startOfDay = new Date(todayStartISO);
-
-  const data = await graphGet(
-    `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
-    { Prefer: 'outlook.timezone="America/Los_Angeles"' },
-    provider
+  console.log(
+    `[ms-calendar] fetching ${todayStartISO} → ${todayEndISO}`
   );
 
-  const events = data.value || [];
+  let data: any;
+  try {
+    data = await graphGet(
+      `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
+      { Prefer: 'outlook.timezone="America/Los_Angeles"' },
+      provider
+    );
+  } catch (err) {
+    console.error("[ms-calendar] Graph request failed:", err);
+    throw err;
+  }
+
+  const events = data?.value || [];
+  console.log(`[ms-calendar] Graph returned ${events.length} events`);
   let synced = 0;
 
   const upsertStmt = db.prepare(`
