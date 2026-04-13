@@ -13,6 +13,7 @@ import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
+import { getTodayPT } from "./timezone.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
@@ -58,8 +59,71 @@ app.route("/auth", authRoutes);
 app.route("/api/integrations/slack", slackRoutes);
 app.route("/api/chat", chatRoutes);
 
+// ---- Morning briefing self-heal ----
+// The node-cron "30 6 * * *" schedule misses when the Railway container is
+// recycled or asleep across 6:30 AM PT. This checks on every briefing fetch:
+// if it's past 6:30 AM PT and today's morning briefing doesn't exist, kick
+// one off in the background.
+
+let morningBriefingInFlight = false;
+
+function todayPTHasMorningBriefing(): boolean {
+  const today = getTodayPT(); // YYYY-MM-DD in PT
+  const row = db
+    .prepare(
+      `SELECT generated_at FROM briefings
+       WHERE type = 'morning'
+       ORDER BY generated_at DESC LIMIT 1`
+    )
+    .get() as { generated_at: string } | undefined;
+  if (!row) return false;
+  // Convert generated_at (UTC ISO) to PT date and compare
+  const genDatePT = new Date(row.generated_at).toLocaleDateString("en-CA", {
+    timeZone: "America/Los_Angeles",
+  });
+  return genDatePT === today;
+}
+
+function isPastMorningBriefingTimePT(): boolean {
+  // Current hour in PT
+  const hourStr = new Date().toLocaleString("en-US", {
+    timeZone: "America/Los_Angeles",
+    hour: "numeric",
+    hour12: false,
+  });
+  const hour = parseInt(hourStr, 10);
+  return hour >= 6; // any time after 6am PT is a valid window
+}
+
+function selfHealMorningBriefing() {
+  if (morningBriefingInFlight) return;
+  if (!isPastMorningBriefingTimePT()) return;
+  if (todayPTHasMorningBriefing()) return;
+
+  morningBriefingInFlight = true;
+  console.log("[briefing self-heal] No morning briefing for today yet — generating");
+  generateMorningBriefing()
+    .then((result) => {
+      if (result) {
+        console.log("[briefing self-heal] Generated successfully");
+      } else {
+        console.log("[briefing self-heal] Generation returned null");
+      }
+    })
+    .catch((err) => {
+      console.error("[briefing self-heal] Failed:", err);
+    })
+    .finally(() => {
+      morningBriefingInFlight = false;
+    });
+}
+
 // Briefings API
 app.get("/api/briefings/latest", (c) => {
+  // Self-heal in the background if needed (doesn't block this response)
+  if (c.req.query("type") === "morning") {
+    selfHealMorningBriefing();
+  }
   const type = c.req.query("type");
   const query = type
     ? "SELECT id, type, content, generated_at, acknowledged FROM briefings WHERE type = ? ORDER BY generated_at DESC LIMIT 1"
@@ -246,6 +310,11 @@ app.post("/api/sync", async (c) => {
 initDb();
 initPush();
 startCronJobs();
+
+// Self-heal morning briefing on startup: if the cron missed today's 6:30 AM PT
+// window (e.g. container was asleep/recycled across that moment), generate now.
+// Delayed 10s so initial DB/push setup completes first.
+setTimeout(() => selfHealMorningBriefing(), 10_000);
 
 const port = parseInt(process.env.PORT || "3001", 10);
 console.log(`Server started on port ${port}`);

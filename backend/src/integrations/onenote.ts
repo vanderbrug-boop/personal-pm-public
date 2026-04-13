@@ -381,9 +381,16 @@ export async function scanOneNoteForTasks(): Promise<{
   let totalPagesScanned = 0;
   let totalTasksCreated = 0;
 
+  // Sections where the page TITLE itself is the task (GTD convention).
+  // For these, we create a task from the title regardless of body content.
+  const ACTION_SECTION_KEYWORDS = ["next action", "next step", "quick note", "project"];
+
   for (const section of sections) {
-    const isWaitingForSection =
-      section.displayName.toLowerCase() === "waiting for";
+    const sectionLower = section.displayName.toLowerCase();
+    const isWaitingForSection = sectionLower === "waiting for";
+    const isActionSection = ACTION_SECTION_KEYWORDS.some((k) =>
+      sectionLower.includes(k)
+    );
     const pages = await getSectionPages(section.id);
 
     for (const page of pages) {
@@ -396,14 +403,19 @@ export async function scanOneNoteForTasks(): Promise<{
         updateTaskCreatedAt(sourceUrl, page.createdDateTime);
       }
 
-      // For "Waiting For" section: fix existing tasks + force re-scan if no task was created
+      // For "Waiting For" and action sections: fix existing tasks + force re-scan
+      // if no task was created (e.g. prior extraction returned empty for a
+      // title-only page). This makes title-as-task fallback self-healing.
       if (isWaitingForSection) {
         if (taskExists) {
           ensureTaskIsWaiting(sourceUrl, "Someone");
           if (alreadyScanned) continue;
         }
-        // If page was scanned but no task exists, force re-scan by NOT skipping
-        // (fall through to extraction below)
+        // Fall through to extraction
+      } else if (isActionSection) {
+        if (taskExists && alreadyScanned) continue;
+        // If scanned but no task exists, fall through so the title-fallback
+        // can pick it up on the next sync.
       } else if (alreadyScanned) {
         continue;
       }
@@ -412,9 +424,10 @@ export async function scanOneNoteForTasks(): Promise<{
         const html = await getPageContent(page.id);
         const text = stripHtmlToText(html);
 
-        // Skip very short pages (likely empty or just titles)
-        if (text.length < 20) {
-          // Still log it so we don't re-scan
+        // For non-action sections with effectively empty bodies, skip.
+        // For action sections (Next Actions, Projects, Quick Notes), the title
+        // itself is the task — always process.
+        if (text.length < 20 && !isActionSection && !isWaitingForSection) {
           db.prepare(
             `INSERT OR REPLACE INTO onenote_sync_log (id, page_id, page_title, last_modified, tasks_created)
              VALUES (?, ?, ?, ?, 0)`
@@ -433,7 +446,14 @@ export async function scanOneNoteForTasks(): Promise<{
 
         if (process.env.ANTHROPIC_API_KEY) {
           try {
-            const extracted = await extractTasks(batchText, "onenote");
+            // For action sections, the page title IS the task. Instruct Claude
+            // to treat the title as the action item if the body doesn't add one.
+            const extracted = await extractTasks(
+              isActionSection
+                ? `${batchText}\n\nNOTE: This page is from a GTD "${section.displayName}" section where the page title itself describes a concrete action Marcel must take. Always return at least one task using the page title as the action (refined into imperative form), even if the body is empty or just context. Infer category from the section name ("- AS" = work, "- Home" = home).`
+                : batchText,
+              "onenote"
+            );
 
             for (const task of extracted) {
               // If a task already exists for this page, update it if needed
@@ -479,6 +499,47 @@ export async function scanOneNoteForTasks(): Promise<{
               err
             );
           }
+        }
+
+        // Safety net: for action sections, if no task was created (extraction
+        // failed, returned empty, or API key missing), create a task directly
+        // from the page title so items never disappear silently.
+        if (
+          tasksCreated === 0 &&
+          (isActionSection || isWaitingForSection) &&
+          !taskExistsForUrl(sourceUrl) &&
+          page.title &&
+          page.title.trim().length > 2
+        ) {
+          const category: "work" | "home" | "family" | "creative" =
+            sectionLower.includes("- as")
+              ? "work"
+              : sectionLower.includes("- home")
+              ? "home"
+              : "work";
+          const now = new Date().toISOString();
+          const createdAt = page.createdDateTime || now;
+          const status = isWaitingForSection ? "waiting" : "open";
+          const waitingOn = isWaitingForSection ? "Someone" : null;
+
+          db.prepare(
+            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'medium', ?, 'onenote', ?, NULL, ?, ?, ?)`
+          ).run(
+            crypto.randomUUID(),
+            page.title.trim(),
+            text.length > 20 ? text.slice(0, 300) : null,
+            category,
+            status,
+            sourceUrl,
+            waitingOn,
+            createdAt,
+            now
+          );
+          tasksCreated++;
+          console.log(
+            `OneNote title-fallback: created task from title "${page.title}" in section "${section.displayName}"`
+          );
         }
 
         // Log the scan
