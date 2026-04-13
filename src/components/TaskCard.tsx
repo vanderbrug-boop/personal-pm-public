@@ -95,10 +95,16 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
   // auth-loop trap where an in-app webview can't complete Outlook login.
   function resolveSourceHref(): string | null {
     if (!task.source_url) return null;
-    if (isStandalone && task.source === "email" && task.ms_message_id) {
-      return `ms-outlook://emails/open?ItemID=${encodeURIComponent(
-        task.ms_message_id
-      )}`;
+    if (isStandalone && task.source === "email") {
+      if (task.ms_message_id) {
+        return `ms-outlook://emails/open?ItemID=${encodeURIComponent(
+          task.ms_message_id
+        )}`;
+      }
+      // No message id yet (pre-backfill task) — the https webLink traps
+      // the PWA in an auth loop, so at least open the Outlook app to the
+      // inbox where the user can find the message manually.
+      return "ms-outlook://";
     }
     return task.source_url;
   }
