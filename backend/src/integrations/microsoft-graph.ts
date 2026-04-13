@@ -331,6 +331,50 @@ export async function graphGet(
   return res.json();
 }
 
+/**
+ * Generic Graph request that supports POST/PATCH/DELETE. Returns parsed
+ * JSON for 2xx with a body, null for empty 204s. Throws on non-2xx.
+ */
+export async function graphRequest(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  provider?: MSProvider
+): Promise<any> {
+  const resolved = provider || preferredMicrosoftProvider();
+  if (!resolved) {
+    throw new Error(
+      "No Microsoft provider connected — authorize /auth/microsoft first"
+    );
+  }
+  const token = await getAccessToken(resolved);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(`${GRAPH_BASE}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(
+      `Graph ${method} ${path} failed (${res.status}, ${resolved}): ${err}`
+    );
+  }
+  if (res.status === 204) return null;
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 // ---- Email Scanning ----
 
 function getLastEmailSyncTime(): string | null {

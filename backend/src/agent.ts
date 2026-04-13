@@ -152,6 +152,9 @@ When Marcel asks you to do something:
 - You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
 - You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments.
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
+- You can WRITE email via draft_email_reply / send_email_reply / draft_new_email / send_new_email. Default to DRAFTS unless Marcel explicitly says "send" — drafting is safer because he can review in Outlook before dispatch. When he says "reply to Vivek saying X", draft it. When he says "send Vivek a note that says X" or "just send it", send it. For replies you need the Graph message_id — search_email returns it.
+- You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
+- You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -436,6 +439,127 @@ const CHAT_TOOLS: ToolUnion[] = [
         },
       },
       required: ["message_id"],
+    },
+  },
+  {
+    name: "draft_email_reply",
+    description:
+      "Create a DRAFT reply to an email (saved to Drafts — does NOT send). Use this when Marcel asks to 'write a reply', 'draft a response', or when the intent to send isn't explicit. Returns the draft's webLink so you can tell Marcel where to review/edit/send it.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        message_id: { type: "string", description: "Graph message ID of the email to reply to" },
+        body: { type: "string", description: "The reply text" },
+        reply_all: { type: "boolean", description: "Default false. If true, replies to everyone on the thread." },
+      },
+      required: ["message_id", "body"],
+    },
+  },
+  {
+    name: "send_email_reply",
+    description:
+      "SEND a reply to an email immediately. Only use when Marcel explicitly says 'send', 'reply', or clearly wants the email dispatched now. When in doubt, use draft_email_reply instead and let Marcel send it from Outlook.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        message_id: { type: "string", description: "Graph message ID of the email to reply to" },
+        body: { type: "string", description: "The reply text (Graph quotes the original automatically)" },
+        reply_all: { type: "boolean", description: "Default false. If true, replies to everyone on the thread." },
+      },
+      required: ["message_id", "body"],
+    },
+  },
+  {
+    name: "draft_new_email",
+    description:
+      "Create a DRAFT of a brand-new email (not a reply). Use for composing a message that Marcel wants to review before sending.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Recipient email addresses" },
+        subject: { type: "string" },
+        body: { type: "string" },
+        cc: { type: "array", items: { type: "string" } },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+  {
+    name: "send_new_email",
+    description:
+      "SEND a brand-new email immediately. Only use when Marcel clearly says 'send' or wants the mail dispatched. Otherwise prefer draft_new_email.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Recipient email addresses" },
+        subject: { type: "string" },
+        body: { type: "string" },
+        cc: { type: "array", items: { type: "string" } },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+  {
+    name: "create_calendar_event",
+    description:
+      "Create a new calendar event on Marcel's work Outlook calendar. Use for 'schedule X', 'put a 30-minute block for X', 'book time for X'. Default timezone is America/Los_Angeles.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        subject: { type: "string" },
+        start: { type: "string", description: "ISO 8601 datetime, e.g. 2026-04-14T10:00:00" },
+        end: { type: "string", description: "ISO 8601 datetime" },
+        timezone: { type: "string", description: "IANA zone, default America/Los_Angeles" },
+        attendees: { type: "array", items: { type: "string" }, description: "Attendee email addresses" },
+        location: { type: "string" },
+        body: { type: "string", description: "Event description / agenda" },
+        is_online_meeting: { type: "boolean", description: "Add a Teams meeting link" },
+      },
+      required: ["subject", "start", "end"],
+    },
+  },
+  {
+    name: "update_calendar_event",
+    description:
+      "Move, rename, or change attendees on an existing event. Pass only the fields to change. Use for 'reschedule X', 'move the 1:1 to Thursday', 'change the subject of the meeting'.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph event id (ms_event_id on calendar_events)" },
+        subject: { type: "string" },
+        start: { type: "string" },
+        end: { type: "string" },
+        timezone: { type: "string" },
+        attendees: { type: "array", items: { type: "string" } },
+        location: { type: "string" },
+        body: { type: "string" },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
+    name: "cancel_calendar_event",
+    description:
+      "Cancel or delete a calendar event. If Marcel is the organizer, attendees receive a cancellation notice. If he's just an attendee, the event is removed from his calendar only.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph event id" },
+        comment: { type: "string", description: "Optional note to attendees (organizer only)" },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
+    name: "get_teams_meeting_details",
+    description:
+      "Fetch Teams online-meeting metadata for a calendar event (participants, chat thread id, join URL). Use when Marcel asks about Teams meeting logistics or wants chat/transcript context for an upcoming/past meeting.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph calendar event id (ms_event_id)" },
+      },
+      required: ["event_id"],
     },
   },
   {
@@ -947,6 +1071,210 @@ async function executeToolCall(
         console.error("Chat agent: get_drive_item_content failed:", err);
         return JSON.stringify({
           error: `Drive item fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "draft_email_reply": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { draftEmailReply } = await import("./integrations/ms-actions.js");
+        const draft = await draftEmailReply(
+          toolInput.message_id as string,
+          toolInput.body as string,
+          { replyAll: toolInput.reply_all as boolean | undefined }
+        );
+        return JSON.stringify({
+          ok: true,
+          draft_id: draft.id,
+          web_link: draft.webLink,
+          subject: draft.subject,
+          note: "Saved to Drafts. Marcel can review and send from Outlook.",
+        });
+      } catch (err) {
+        console.error("Chat agent: draft_email_reply failed:", err);
+        return JSON.stringify({
+          error: `Draft reply failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "send_email_reply": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { sendEmailReply } = await import("./integrations/ms-actions.js");
+        await sendEmailReply(
+          toolInput.message_id as string,
+          toolInput.body as string,
+          { replyAll: toolInput.reply_all as boolean | undefined }
+        );
+        return JSON.stringify({ ok: true, sent: true });
+      } catch (err) {
+        console.error("Chat agent: send_email_reply failed:", err);
+        return JSON.stringify({
+          error: `Send reply failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "draft_new_email": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { draftNewEmail } = await import("./integrations/ms-actions.js");
+        const draft = await draftNewEmail(
+          toolInput.to as string[],
+          toolInput.subject as string,
+          toolInput.body as string,
+          { cc: toolInput.cc as string[] | undefined }
+        );
+        return JSON.stringify({
+          ok: true,
+          draft_id: draft.id,
+          web_link: draft.webLink,
+          note: "Saved to Drafts.",
+        });
+      } catch (err) {
+        console.error("Chat agent: draft_new_email failed:", err);
+        return JSON.stringify({
+          error: `Draft failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "send_new_email": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { sendNewEmail } = await import("./integrations/ms-actions.js");
+        await sendNewEmail(
+          toolInput.to as string[],
+          toolInput.subject as string,
+          toolInput.body as string,
+          { cc: toolInput.cc as string[] | undefined }
+        );
+        return JSON.stringify({ ok: true, sent: true });
+      } catch (err) {
+        console.error("Chat agent: send_new_email failed:", err);
+        return JSON.stringify({
+          error: `Send failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "create_calendar_event": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { createCalendarEvent } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const ev = await createCalendarEvent({
+          subject: toolInput.subject as string,
+          start: toolInput.start as string,
+          end: toolInput.end as string,
+          timezone: toolInput.timezone as string | undefined,
+          attendees: toolInput.attendees as string[] | undefined,
+          location: toolInput.location as string | undefined,
+          body: toolInput.body as string | undefined,
+          isOnlineMeeting: toolInput.is_online_meeting as boolean | undefined,
+        });
+        return JSON.stringify({
+          ok: true,
+          event_id: ev.id,
+          web_link: ev.webLink,
+          join_url: ev.onlineMeeting?.joinUrl,
+        });
+      } catch (err) {
+        console.error("Chat agent: create_calendar_event failed:", err);
+        return JSON.stringify({
+          error: `Create event failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "update_calendar_event": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { updateCalendarEvent } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const eventId = toolInput.event_id as string;
+        const patch: Record<string, unknown> = {};
+        for (const k of [
+          "subject",
+          "start",
+          "end",
+          "timezone",
+          "location",
+          "body",
+        ]) {
+          if (toolInput[k] !== undefined) patch[k] = toolInput[k];
+        }
+        if (toolInput.attendees !== undefined) patch.attendees = toolInput.attendees;
+        const ev = await updateCalendarEvent(eventId, patch as Parameters<typeof updateCalendarEvent>[1]);
+        return JSON.stringify({ ok: true, event_id: ev.id, web_link: ev.webLink });
+      } catch (err) {
+        console.error("Chat agent: update_calendar_event failed:", err);
+        return JSON.stringify({
+          error: `Update event failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "cancel_calendar_event": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { cancelCalendarEvent } = await import(
+          "./integrations/ms-actions.js"
+        );
+        await cancelCalendarEvent(
+          toolInput.event_id as string,
+          toolInput.comment as string | undefined
+        );
+        return JSON.stringify({ ok: true, cancelled: true });
+      } catch (err) {
+        console.error("Chat agent: cancel_calendar_event failed:", err);
+        return JSON.stringify({
+          error: `Cancel event failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_teams_meeting_details": {
+      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { getOnlineMeetingForEvent } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const info = await getOnlineMeetingForEvent(
+          toolInput.event_id as string
+        );
+        if (!info) {
+          return JSON.stringify({
+            ok: true,
+            found: false,
+            note: "Event has no Teams meeting, or meeting lookup returned nothing.",
+          });
+        }
+        return JSON.stringify({ ok: true, found: true, meeting: info });
+      } catch (err) {
+        console.error("Chat agent: get_teams_meeting_details failed:", err);
+        return JSON.stringify({
+          error: `Teams lookup failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
