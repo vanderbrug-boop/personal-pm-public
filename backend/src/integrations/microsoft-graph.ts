@@ -644,10 +644,13 @@ export async function syncWorkCalendar(
       new Date().toISOString()
     );
 
+    console.log(
+      `[ms-calendar]   upsert "${title}" start=${startTimeStr} end=${endTimeStr}`
+    );
     synced++;
   }
 
-  console.log(`Microsoft calendar sync: ${synced} events`);
+  console.log(`[ms-calendar] done — ${synced} events written`);
   return { synced };
 }
 

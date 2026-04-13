@@ -90,4 +90,38 @@ calendar.patch("/preferences/:calendarId", async (c) => {
   return c.json({ success: true, calendar_id: calendarId, visible: body.visible });
 });
 
+// GET /api/calendar/debug — raw rows for today (diagnostic only)
+calendar.get("/debug", (c) => {
+  const { start, end } = getTodayBoundsPT();
+  const rows = db
+    .prepare(
+      `SELECT id, provider, google_event_id, ms_event_id, title, start_time, end_time,
+              calendar_name, calendar_id, category, synced_at
+       FROM calendar_events
+       WHERE start_time >= ? AND start_time < ?
+       ORDER BY start_time ASC`
+    )
+    .all(start, end);
+
+  const prefs = db
+    .prepare("SELECT calendar_id, calendar_name, provider, visible FROM calendar_preferences")
+    .all();
+
+  const countByProvider = db
+    .prepare(
+      `SELECT provider, COUNT(*) as n
+       FROM calendar_events
+       WHERE start_time >= ? AND start_time < ?
+       GROUP BY provider`
+    )
+    .all(start, end);
+
+  return c.json({
+    window: { start, end },
+    countByProvider,
+    rows,
+    preferences: prefs,
+  });
+});
+
 export default calendar;

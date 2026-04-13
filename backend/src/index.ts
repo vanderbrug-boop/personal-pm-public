@@ -278,6 +278,7 @@ app.get("/api/status", (c) => {
 app.post("/api/sync", async (c) => {
   const results: Record<string, unknown> = {};
   let totalTasksCreated = 0;
+  const deep = c.req.query("deep") === "true";
 
   const tallyTasksCreated = (r: unknown) => {
     if (r && typeof r === "object" && "tasksCreated" in r) {
@@ -302,7 +303,7 @@ app.post("/api/sync", async (c) => {
       results.microsoftCal = { error: String(err) };
     }
     try {
-      results.email = await scanEmails(msProviderSync);
+      results.email = await scanEmails(msProviderSync, { deep });
       tallyTasksCreated(results.email);
     } catch (err) {
       results.email = { error: String(err) };
