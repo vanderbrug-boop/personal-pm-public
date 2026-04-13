@@ -156,12 +156,25 @@ app.post("/api/briefings/:id/acknowledge", (c) => {
 
 // POST /api/briefings/refresh — trigger on-demand curation if stale (>30 min old)
 app.post("/api/briefings/refresh", async (c) => {
+  const force = c.req.query("force") === "true";
   const latest = db
     .prepare("SELECT generated_at FROM briefings WHERE type = 'focus' ORDER BY generated_at DESC LIMIT 1")
     .get() as { generated_at: string } | undefined;
 
+  // Bypass cooldown if any task has been updated more recently than the
+  // last curation — stale focus lists miss newly-arrived items.
+  let newerTaskExists = false;
+  if (latest) {
+    const row = db
+      .prepare(
+        "SELECT 1 FROM tasks WHERE updated_at > ? AND status NOT IN ('done','archived') LIMIT 1"
+      )
+      .get(latest.generated_at) as { 1: number } | undefined;
+    newerTaskExists = !!row;
+  }
+
   const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-  if (latest && latest.generated_at > thirtyMinAgo) {
+  if (!force && !newerTaskExists && latest && latest.generated_at > thirtyMinAgo) {
     return c.json({ refreshed: false, reason: "Recent curation exists" });
   }
 
@@ -264,6 +277,14 @@ app.get("/api/status", (c) => {
 
 app.post("/api/sync", async (c) => {
   const results: Record<string, unknown> = {};
+  let totalTasksCreated = 0;
+
+  const tallyTasksCreated = (r: unknown) => {
+    if (r && typeof r === "object" && "tasksCreated" in r) {
+      const n = (r as { tasksCreated?: unknown }).tasksCreated;
+      if (typeof n === "number") totalTasksCreated += n;
+    }
+  };
 
   if (isGoogleConnected()) {
     try {
@@ -282,6 +303,7 @@ app.post("/api/sync", async (c) => {
     }
     try {
       results.email = await scanEmails(msProviderSync);
+      tallyTasksCreated(results.email);
     } catch (err) {
       results.email = { error: String(err) };
     }
@@ -290,6 +312,7 @@ app.post("/api/sync", async (c) => {
   if (isSlackConnected()) {
     try {
       results.slack = await scanSlackMessages();
+      tallyTasksCreated(results.slack);
     } catch (err) {
       results.slack = { error: String(err) };
     }
@@ -298,12 +321,25 @@ app.post("/api/sync", async (c) => {
   if (isOneNoteConnected()) {
     try {
       results.onenote = await scanOneNoteForTasks();
+      tallyTasksCreated(results.onenote);
     } catch (err) {
       results.onenote = { error: String(err) };
     }
   }
 
-  return c.json({ synced: true, results });
+  // If any new tasks were captured, re-curate the focus list so they can
+  // surface on the dashboard immediately (bypasses the 30-min cooldown
+  // that /api/briefings/refresh enforces).
+  if (totalTasksCreated > 0) {
+    try {
+      await curateFocusList();
+      (results as Record<string, unknown>).focusRecurated = true;
+    } catch (err) {
+      console.error("[sync] Focus re-curation failed:", err);
+    }
+  }
+
+  return c.json({ synced: true, tasksCreated: totalTasksCreated, results });
 });
 
 // Initialize database, push notifications, start cron jobs, and start server

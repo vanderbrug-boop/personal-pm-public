@@ -61,6 +61,11 @@ export function startCronJobs() {
       console.log(
         `[cron] Slack scan: ${result.channelsScanned} channels, ${result.messagesScanned} messages, ${result.tasksCreated} new tasks`
       );
+      if (result.tasksCreated > 0) {
+        curateFocusList().catch((err) =>
+          console.error("[cron] Focus re-curation after Slack failed:", err)
+        );
+      }
     } catch (err) {
       console.error("[cron] Slack scan failed:", err);
     }
@@ -76,6 +81,11 @@ export function startCronJobs() {
       console.log(
         `[cron] Email scan (${provider}): ${result.messagesScanned} messages, ${result.tasksCreated} new tasks`
       );
+      if (result.tasksCreated > 0) {
+        curateFocusList().catch((err) =>
+          console.error("[cron] Focus re-curation after email failed:", err)
+        );
+      }
     } catch (err) {
       console.error("[cron] Email scan failed:", err);
     }
@@ -90,6 +100,11 @@ export function startCronJobs() {
       console.log(
         `[cron] OneNote scan: ${result.pagesScanned} pages, ${result.tasksCreated} new tasks`
       );
+      if (result.tasksCreated > 0) {
+        curateFocusList().catch((err) =>
+          console.error("[cron] Focus re-curation after OneNote failed:", err)
+        );
+      }
     } catch (err) {
       console.error("[cron] OneNote scan failed:", err);
     }

@@ -12,6 +12,7 @@ import { DashboardSkeleton } from "@/components/DashboardSkeleton";
 import { NotificationCard } from "@/components/NotificationCard";
 import { MorningBriefingCard } from "@/components/MorningBriefingCard";
 import { SettingsPanel } from "@/components/SettingsPanel";
+import { PullToRefresh } from "@/components/PullToRefresh";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
@@ -53,12 +54,22 @@ export function Dashboard() {
   // Settings panel
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Refresh button
+  // Scroll container — pull-to-refresh attaches here
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Refresh (used by both header button and pull-to-refresh)
   const [refreshing, setRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
+      // Kick a backend sync first so new items from Slack/email/OneNote
+      // are captured before we re-read tasks and re-curate focus.
+      await api.triggerSync().catch(() => {});
+      // Force a focus re-curation (bypasses the 30-min cooldown).
+      await api.refreshBriefing(true).catch(() => {});
       await Promise.all([refresh(), refreshCalendar()]);
+      // Refresh briefing cards
+      api.getLatestBriefing().then(setBriefing).catch(() => {});
       // Regenerate morning briefing in background (fixes stale/UTC-cached briefings)
       api.regenerateBriefing().then(() => {
         api.getLatestMorningBriefing().then((mb) => {
@@ -247,7 +258,8 @@ export function Dashboard() {
   }
 
   return (
-    <div className="flex flex-col pb-20 h-[100dvh] overflow-y-auto">
+    <div ref={scrollRef} className="flex flex-col pb-20 h-[100dvh] overflow-y-auto" style={{ overscrollBehaviorY: "contain" }}>
+      <PullToRefresh scrollRef={scrollRef} onRefresh={handleRefresh} />
       <Header
         taskCount={allActiveTasks.length}
         onAvatarTap={() => setSettingsOpen(true)}

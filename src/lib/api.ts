@@ -155,8 +155,9 @@ export const api = {
     return request<ApiMorningBriefing | null>("/api/briefings/latest?type=morning");
   },
 
-  refreshBriefing() {
-    return request<{ refreshed: boolean }>("/api/briefings/refresh", {
+  refreshBriefing(force = false) {
+    const qs = force ? "?force=true" : "";
+    return request<{ refreshed: boolean }>(`/api/briefings/refresh${qs}`, {
       method: "POST",
     });
   },
