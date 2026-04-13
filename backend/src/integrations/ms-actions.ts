@@ -19,6 +19,8 @@ export interface DraftInfo {
   webLink?: string;
   subject?: string;
   toRecipients?: Array<{ emailAddress?: { address?: string; name?: string } }>;
+  parentFolderId?: string;
+  isDraft?: boolean;
 }
 
 /**
@@ -50,11 +52,15 @@ export async function draftEmailReply(
       content: body,
     },
   });
-  // Re-fetch to get the populated webLink + subject for the response
+  // Re-fetch to get the populated webLink + subject + folder location so
+  // the caller can verify the draft actually landed in the Drafts folder.
   const full = (await graphRequest(
     "GET",
-    `/me/messages/${encodeURIComponent(draft.id)}?$select=id,webLink,subject,toRecipients`
+    `/me/messages/${encodeURIComponent(draft.id)}?$select=id,webLink,subject,toRecipients,parentFolderId,isDraft`
   )) as DraftInfo;
+  console.log(
+    `[ms-actions] draftEmailReply: created draft id=${full.id} isDraft=${full.isDraft} parentFolderId=${full.parentFolderId} webLink=${full.webLink}`
+  );
   return full;
 }
 

@@ -1091,6 +1091,8 @@ async function executeToolCall(
           draft_id: draft.id,
           web_link: draft.webLink,
           subject: draft.subject,
+          is_draft: draft.isDraft,
+          parent_folder_id: draft.parentFolderId,
           note: "Saved to Drafts. Marcel can review and send from Outlook.",
         });
       } catch (err) {

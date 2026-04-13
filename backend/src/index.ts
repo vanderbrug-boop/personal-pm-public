@@ -362,6 +362,51 @@ app.post("/api/sync", (c) => {
   return c.json({ started: true, deep });
 });
 
+// Debug: show actual scopes carried by the current MS access tokens
+// so we can tell whether re-auth is needed after adding new Graph scopes.
+app.get("/api/debug/ms-scopes", async (c) => {
+  const rows = db
+    .prepare(
+      `SELECT provider, scope, expires_at, updated_at, access_token
+       FROM oauth_tokens
+       WHERE provider IN ('microsoft','microsoft_pkce')`
+    )
+    .all() as Array<{
+    provider: string;
+    scope: string | null;
+    expires_at: string | null;
+    updated_at: string | null;
+    access_token: string;
+  }>;
+
+  const decodeJwtScp = (jwt: string): string | null => {
+    try {
+      const parts = jwt.split(".");
+      if (parts.length < 2) return null;
+      const payload = JSON.parse(
+        Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf-8")
+      );
+      return payload.scp || payload.roles?.join(" ") || null;
+    } catch {
+      return null;
+    }
+  };
+
+  return c.json({
+    providers: rows.map((r) => ({
+      provider: r.provider,
+      stored_scope: r.scope,
+      jwt_scp_claim: decodeJwtScp(r.access_token),
+      expires_at: r.expires_at,
+      updated_at: r.updated_at,
+      has_mail_readwrite:
+        (r.scope || "").toLowerCase().includes("mail.readwrite") ||
+        (decodeJwtScp(r.access_token) || "").toLowerCase().includes("mail.readwrite"),
+    })),
+    note: "If has_mail_readwrite is false for 'microsoft', re-visit /auth/microsoft to re-consent with new scopes.",
+  });
+});
+
 // Debug: dump ms_message_id coverage + sample source_urls for email tasks
 app.get("/api/debug/email-tasks", (c) => {
   const rows = db
