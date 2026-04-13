@@ -19,6 +19,46 @@ function getConfig() {
   return { clientId, clientSecret, tenantId, redirectUri };
 }
 
+export async function syncWorkCalendarForDate(date: string): Promise<{ synced: number }> {
+  const dayStartUTC = ptToUTC(`${date}T00:00:00`);
+  const dayEndUTC = ptToUTC(`${date}T23:59:59`);
+
+  const data = await graphGet(
+    `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
+    { Prefer: 'outlook.timezone="America/Los_Angeles"' }
+  );
+
+  const events = data.value || [];
+  const upsertStmt = db.prepare(`
+    INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, category, provider, synced_at)
+    VALUES (?, ?, ?, ?, ?, 'Outlook', 'work', 'microsoft', datetime('now'))
+    ON CONFLICT(ms_event_id) DO UPDATE SET
+      title = excluded.title, start_time = excluded.start_time, end_time = excluded.end_time, synced_at = excluded.synced_at
+  `);
+
+  let synced = 0;
+  for (const event of events) {
+    if (!event.subject) continue;
+    let startTimeStr: string;
+    let endTimeStr: string;
+    if (event.isAllDay) {
+      const eventDate = event.start.dateTime?.split("T")[0] || date;
+      const [y, mo, d] = eventDate.split("-").map(Number);
+      startTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 0, 0)).toISOString();
+      endTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 59, 59)).toISOString();
+    } else {
+      startTimeStr = ptToUTC(event.start.dateTime);
+      endTimeStr = ptToUTC(event.end.dateTime);
+    }
+    const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
+    const eventId = event.id || crypto.randomUUID();
+    upsertStmt.run(crypto.randomUUID(), eventId, title, startTimeStr, endTimeStr);
+    synced++;
+  }
+  console.log(`Microsoft Calendar: synced ${synced} events for ${date}`);
+  return { synced };
+}
+
 export function isMicrosoftConnected(): boolean {
   const row = db
     .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft'")

@@ -285,6 +285,66 @@ export async function syncCalendar(): Promise<{
   return { synced: totalSynced, calendars: calendars.length };
 }
 
+export async function syncCalendarForDate(date: string): Promise<{ synced: number }> {
+  const { ptToUTC } = await import("../timezone.js");
+  const oauth2Client = getAuthenticatedClient();
+  const calendarApi = google.calendar({ version: "v3", auth: oauth2Client });
+
+  const calendarList = await calendarApi.calendarList.list();
+  const calendars = calendarList.data.items || [];
+
+  const dayStart = new Date(ptToUTC(`${date}T00:00:00`));
+  const dayEnd = new Date(ptToUTC(`${date}T23:59:59`));
+
+  // Check visibility preferences
+  const hiddenCalendars = new Set(
+    (db.prepare("SELECT calendar_id FROM calendar_preferences WHERE visible = 0").all() as Array<{ calendar_id: string }>)
+      .map((r) => r.calendar_id)
+  );
+
+  const upsertStmt = db.prepare(`
+    INSERT INTO calendar_events (id, google_event_id, title, start_time, end_time, calendar_name, calendar_id, category, provider, synced_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'google', datetime('now'))
+    ON CONFLICT(google_event_id) DO UPDATE SET
+      title = excluded.title, start_time = excluded.start_time, end_time = excluded.end_time,
+      calendar_name = excluded.calendar_name, category = excluded.category, synced_at = excluded.synced_at
+  `);
+
+  let totalSynced = 0;
+  for (const cal of calendars) {
+    if (!cal.id || hiddenCalendars.has(cal.id)) continue;
+    try {
+      const events = await calendarApi.events.list({
+        calendarId: cal.id,
+        timeMin: dayStart.toISOString(),
+        timeMax: dayEnd.toISOString(),
+        singleEvents: true,
+        orderBy: "startTime",
+      });
+      for (const event of events.data.items || []) {
+        if (!event.summary || !event.id) continue;
+        const isAllDay = !!event.start?.date;
+        let startTimeStr: string;
+        let endTimeStr: string;
+        if (isAllDay) {
+          const [y, mo, d] = (event.start!.date!).split("-").map(Number);
+          startTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 0, 0)).toISOString();
+          endTimeStr = new Date(Date.UTC(y, mo - 1, d, 7, 59, 59)).toISOString();
+        } else {
+          startTimeStr = new Date(event.start!.dateTime!).toISOString();
+          endTimeStr = new Date(event.end?.dateTime || event.start!.dateTime!).toISOString();
+        }
+        const title = isAllDay ? `[All day] ${event.summary}` : event.summary;
+        const category = categorizeEvent(event.summary, cal.summary || "");
+        upsertStmt.run(crypto.randomUUID(), event.id, title, startTimeStr, endTimeStr, cal.summary || "Unknown", cal.id, category);
+        totalSynced++;
+      }
+    } catch {}
+  }
+  console.log(`Google Calendar: synced ${totalSynced} events for ${date}`);
+  return { synced: totalSynced };
+}
+
 export function isGoogleConnected(): boolean {
   const tokenRow = db
     .prepare("SELECT id FROM oauth_tokens WHERE provider = 'google'")

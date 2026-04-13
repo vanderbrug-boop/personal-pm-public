@@ -2,8 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Tool, ToolUnion, MessageParam, ContentBlockParam, ToolResultBlockParam, WebSearchTool20250305 } from "@anthropic-ai/sdk/resources/messages.js";
 import db from "./db.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
-import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
-import { isMicrosoftConnected, syncWorkCalendar, scanEmails } from "./integrations/microsoft-graph.js";
+import { isGoogleConnected, syncCalendar, syncCalendarForDate } from "./integrations/google-calendar.js";
+import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
@@ -256,6 +256,21 @@ const CHAT_TOOLS: ToolUnion[] = [
       type: "object" as const,
       properties: {},
       required: [],
+    },
+  },
+  {
+    name: "get_calendar",
+    description:
+      "Get calendar events for a specific date. Use when Marcel asks about tomorrow, next week, a specific day, or any date other than today. Also use for today if the context doesn't include calendar data.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        date: {
+          type: "string",
+          description: "The date to look up in YYYY-MM-DD format (e.g. 2026-04-13 for tomorrow)",
+        },
+      },
+      required: ["date"],
     },
   },
   {
@@ -596,6 +611,51 @@ async function executeToolCall(
       }
       console.log(`Chat agent: triggered calendar sync`);
       return JSON.stringify({ success: true, ...results });
+    }
+
+    case "get_calendar": {
+      const date = toolInput.date as string;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return JSON.stringify({ error: "Invalid date format. Use YYYY-MM-DD." });
+      }
+
+      // Sync calendars for the requested date
+      const { ptToUTC } = await import("./timezone.js");
+      const dayStartUTC = ptToUTC(`${date}T00:00:00`);
+      const dayEndUTC = ptToUTC(`${date}T23:59:59`);
+
+      if (isGoogleConnected()) {
+        try { await syncCalendarForDate(date); } catch {}
+      }
+      if (isMicrosoftConnected()) {
+        try { await syncWorkCalendarForDate(date); } catch {}
+      }
+
+      // Query events from DB
+      const events = db
+        .prepare(
+          `SELECT title, start_time, end_time, calendar_name, category
+           FROM calendar_events
+           WHERE start_time >= ? AND start_time < ?
+           ORDER BY start_time`
+        )
+        .all(dayStartUTC, dayEndUTC) as Array<{
+        title: string;
+        start_time: string;
+        end_time: string;
+        calendar_name: string | null;
+        category: string;
+      }>;
+
+      const formatted = events.map((e) => ({
+        title: e.title,
+        start: formatTimePT(e.start_time),
+        end: formatTimePT(e.end_time),
+        calendar: e.calendar_name || e.category,
+      }));
+
+      console.log(`Chat agent: fetched ${events.length} events for ${date}`);
+      return JSON.stringify({ date, events: formatted, count: events.length });
     }
 
     default:
