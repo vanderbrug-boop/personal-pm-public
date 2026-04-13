@@ -177,6 +177,10 @@ export async function syncCalendar(): Promise<{
   const endOfDay = new Date(todayEndISO);
 
   let totalSynced = 0;
+  // Track every (calendar_id, google_event_id) we see this pass so we can
+  // prune rows for events that were deleted in Google. Without this, stale
+  // events linger in the dashboard forever.
+  const seenByCalendar = new Map<string, Set<string>>();
 
   const upsertStmt = db.prepare(`
     INSERT INTO calendar_events (id, google_event_id, title, start_time, end_time, calendar_name, calendar_id, category, attendees, organizer, description, synced_at)
@@ -226,8 +230,12 @@ export async function syncCalendar(): Promise<{
         orderBy: "startTime",
       });
 
+      // Initialize seen set for this calendar even if it has zero events
+      // (empty set is important — lets us delete all stale rows).
+      if (!seenByCalendar.has(cal.id)) seenByCalendar.set(cal.id, new Set());
       for (const event of events.data.items || []) {
         if (!event.id || !event.summary) continue;
+        seenByCalendar.get(cal.id)!.add(event.id);
 
         const isAllDay = !event.start?.dateTime;
         let startTimeStr: string;
@@ -279,8 +287,36 @@ export async function syncCalendar(): Promise<{
     }
   }
 
+  // Prune events deleted in Google. Scoped to today's window + only the
+  // calendars we actually fetched this pass (so hidden-calendar rows and
+  // out-of-window rows are untouched).
+  let pruned = 0;
+  const deleteStmt = db.prepare(
+    `DELETE FROM calendar_events
+     WHERE (provider = 'google' OR provider IS NULL)
+       AND calendar_id = ?
+       AND start_time >= ?
+       AND start_time < ?
+       AND google_event_id IS NOT NULL
+       AND google_event_id NOT IN (SELECT value FROM json_each(?))`
+  );
+  for (const [calId, seen] of seenByCalendar.entries()) {
+    const res = deleteStmt.run(
+      calId,
+      startOfDay.toISOString(),
+      endOfDay.toISOString(),
+      JSON.stringify(Array.from(seen))
+    );
+    if (res.changes > 0) {
+      console.log(
+        `[google-cal] pruned ${res.changes} deleted event(s) from "${calId}"`
+      );
+      pruned += res.changes;
+    }
+  }
+
   console.log(
-    `Calendar sync complete: ${totalSynced} events from ${calendars.length} calendars`
+    `Calendar sync complete: ${totalSynced} events from ${calendars.length} calendars (${pruned} pruned)`
   );
   return { synced: totalSynced, calendars: calendars.length };
 }

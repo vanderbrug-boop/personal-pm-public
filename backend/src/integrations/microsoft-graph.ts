@@ -798,6 +798,8 @@ export async function syncWorkCalendar(
 
   const events = data?.value || [];
   console.log(`[ms-calendar] Graph returned ${events.length} events`);
+  // Track the IDs we saw so we can prune events that were deleted in Outlook.
+  const seenIds = new Set<string>();
   // Dump the first 3 raw events (truncated) so we can see exactly what Graph is sending
   for (const e of events.slice(0, 3)) {
     console.log(
@@ -847,6 +849,7 @@ export async function syncWorkCalendar(
 
     const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
     const eventId = event.id || crypto.randomUUID();
+    if (event.id) seenIds.add(event.id);
 
     // Extract attendees, organizer, description
     const attendees = (event.attendees || [])
@@ -878,7 +881,32 @@ export async function syncWorkCalendar(
     synced++;
   }
 
-  console.log(`[ms-calendar] done — ${synced} events written`);
+  // Prune events deleted in Outlook. Scoped to today's window + the
+  // microsoft-primary calendar only.
+  const pruneRes = db
+    .prepare(
+      `DELETE FROM calendar_events
+       WHERE provider = 'microsoft'
+         AND calendar_id = 'microsoft-primary'
+         AND start_time >= ?
+         AND start_time < ?
+         AND ms_event_id IS NOT NULL
+         AND ms_event_id NOT IN (SELECT value FROM json_each(?))`
+    )
+    .run(
+      todayStartISO,
+      todayEndISO,
+      JSON.stringify(Array.from(seenIds))
+    );
+  if (pruneRes.changes > 0) {
+    console.log(
+      `[ms-calendar] pruned ${pruneRes.changes} deleted event(s) from Outlook`
+    );
+  }
+
+  console.log(
+    `[ms-calendar] done — ${synced} events written, ${pruneRes.changes} pruned`
+  );
   return { synced };
 }
 
