@@ -8,6 +8,7 @@ import { getEventAttachments, getMessageAttachments, searchMessages } from "./in
 import { searchDriveItems, getDriveItemContent } from "./integrations/ms-sharepoint.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
+import { getClassificationGuidance } from "./services/behavioral-patterns.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
@@ -79,7 +80,8 @@ export async function extractTasks(
         max_tokens: 2048,
         system:
           EXTRACTION_SYSTEM_PROMPT +
-          `\n\nToday's date is ${new Date().toISOString().split("T")[0]}.`,
+          `\n\nToday's date is ${new Date().toISOString().split("T")[0]}.` +
+          getClassificationGuidance(),
         messages: [
           {
             role: "user",
