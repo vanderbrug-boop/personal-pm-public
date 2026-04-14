@@ -1383,7 +1383,23 @@ function buildContext(): string {
     )
     .get() as { content: string; generated_at: string } | undefined;
 
-  let context = `\n--- CURRENT CONTEXT ---\nToday: ${today}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue, ${snoozedCount} snoozed)\n`;
+  // Build day-of-week → date mapping for this week and next, so the agent
+  // never has to calculate "what date is Thursday?" itself.
+  const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const todayDate = new Date(`${today}T12:00:00`); // noon to avoid DST edge cases
+  const todayDow = dayNames[todayDate.getUTCDay()];
+  let weekMap = `Today is ${todayDow}, ${today}.\nUpcoming dates: `;
+  const dateParts: string[] = [];
+  for (let i = 0; i <= 13; i++) {
+    const d = new Date(todayDate.getTime() + i * 24 * 60 * 60 * 1000);
+    const ds = d.toISOString().split("T")[0];
+    const dn = dayNames[d.getUTCDay()];
+    const label = i === 0 ? "today" : i === 1 ? "tomorrow" : "";
+    dateParts.push(`${dn} ${ds}${label ? ` (${label})` : ""}`);
+  }
+  weekMap += dateParts.join(", ");
+
+  let context = `\n--- CURRENT CONTEXT ---\n${weekMap}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue, ${snoozedCount} snoozed)\n`;
 
   if (openTasks.length > 0) {
     context += "\nOpen tasks:\n";
