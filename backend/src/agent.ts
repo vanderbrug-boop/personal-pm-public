@@ -84,7 +84,11 @@ export async function extractTasks(
         messages: [
           {
             role: "user",
-            content: `Extract action items from the following ${source} text:\n\n${rawText}`,
+            content: `Extract action items from the following ${source} text:\n\n${rawText}${
+              source.endsWith("-thread")
+                ? "\n\nIMPORTANT: This is a full conversation thread. Extract only the NET/final action items — not one per message. If multiple messages discuss the same topic, produce ONE consolidated task reflecting what Marcel actually needs to do. If requests were modified, superseded, or cancelled in later messages, reflect only what still needs to happen."
+                : ""
+            }`,
           },
         ],
       });

@@ -28,6 +28,7 @@ interface SlackMessage {
   channel: string;
   permalink?: string;
   senderName?: string;
+  thread_ts?: string;
 }
 
 // Get Marcel's Slack user ID by looking up the bot's auth info,
@@ -121,14 +122,15 @@ function storeTask(
     waiting_on: string | null;
   },
   sourceUrl: string,
-  sourceContext?: Record<string, string> | null
+  sourceContext?: Record<string, string> | null,
+  threadInfo?: { conversation_id?: string; slack_thread_ts?: string }
 ) {
   const now = new Date().toISOString();
   const status = task.waiting_on ? "waiting" : "open";
 
   db.prepare(
-    `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at, source_context)
-     VALUES (?, ?, ?, ?, ?, ?, 'slack', ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, due_date, waiting_on, created_at, updated_at, source_context, conversation_id, slack_thread_ts)
+     VALUES (?, ?, ?, ?, ?, ?, 'slack', ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     task.title,
@@ -141,7 +143,9 @@ function storeTask(
     task.waiting_on || null,
     now,
     now,
-    sourceContext ? JSON.stringify(sourceContext) : null
+    sourceContext ? JSON.stringify(sourceContext) : null,
+    threadInfo?.conversation_id || null,
+    threadInfo?.slack_thread_ts || null
   );
 }
 
@@ -249,6 +253,7 @@ export async function scanSlackMessages(): Promise<{
             channel: channel.id,
             permalink,
             senderName,
+            thread_ts: (msg as { thread_ts?: string }).thread_ts || undefined,
           });
         }
       }
@@ -271,55 +276,116 @@ export async function scanSlackMessages(): Promise<{
         continue;
       }
 
-      // Batch messages together for extraction, including sender names for context
-      const batchText = relevantMessages
-        .map((m) => {
-          const fromMarcel = marcelId && m.user === marcelId;
-          let prefix: string;
-          if (fromMarcel) {
-            prefix = "[Message FROM Marcel]";
-          } else if (m.senderName) {
-            prefix = `[Message to Marcel from ${m.senderName} in #${channel.name}]`;
-          } else {
-            prefix = `[Message to Marcel in #${channel.name}]`;
-          }
-          return `${prefix}\n${m.text}`;
-        })
-        .join("\n\n---\n\n");
+      // --- Thread-aware extraction ---
+      // Group messages by thread so entire Slack threads are sent to Claude
+      // as one unit. This produces consolidated tasks instead of one per
+      // individual message in a back-and-forth conversation.
+      //
+      // Grouping rules:
+      // 1. Messages with thread_ts share a thread key: channel:thread_ts
+      // 2. Non-threaded messages from the same user within 5 minutes → grouped
+      // 3. Everything else → standalone
+      const CLUSTER_WINDOW_SEC = 300; // 5 minutes
+      const threadGroups = new Map<string, SlackMessage[]>();
 
-      // Build source context with sender info for the first non-Marcel message
-      const firstSender = relevantMessages.find(
-        (m) => m.senderName && !(marcelId && m.user === marcelId)
-      );
-      const batchSourceContext: Record<string, string> = { channel: channel.name };
-      if (firstSender?.senderName) {
-        batchSourceContext.sender = firstSender.senderName;
+      for (const m of relevantMessages) {
+        let key: string;
+        if (m.thread_ts) {
+          key = `${channel.id}:thread:${m.thread_ts}`;
+        } else {
+          // Cluster non-threaded messages by user within time windows
+          const bucket = Math.floor(parseFloat(m.ts) / CLUSTER_WINDOW_SEC);
+          key = `${channel.id}:${m.user || "unknown"}:${bucket}`;
+        }
+        if (!threadGroups.has(key)) threadGroups.set(key, []);
+        threadGroups.get(key)!.push(m);
       }
 
-      // Extract tasks via Claude
+      // Conversation-level dedup helper
+      const conversationHasTask = (convId: string): boolean => {
+        const row = db
+          .prepare(
+            "SELECT id FROM tasks WHERE conversation_id = ? AND source = 'slack' LIMIT 1"
+          )
+          .get(convId);
+        return !!row;
+      };
+
+      // Extract tasks via Claude — one call per thread group
       let tasksCreated = 0;
 
       if (process.env.ANTHROPIC_API_KEY) {
-        try {
-          const extracted = await extractTasks(batchText, "slack");
+        let groupIdx = 0;
+        for (const [threadKey, groupMsgs] of threadGroups.entries()) {
+          // Skip threads that already produced tasks on a prior scan
+          if (conversationHasTask(threadKey)) continue;
 
-          for (let i = 0; i < extracted.length; i++) {
-            const task = extracted[i];
-            // Use the permalink of the first relevant message as source_url
-            const sourceUrl =
-              relevantMessages[Math.min(i, relevantMessages.length - 1)]
-                ?.permalink || "";
-
-            if (sourceUrl && taskExistsForUrl(sourceUrl)) continue;
-
-            storeTask(task, sourceUrl, batchSourceContext);
-            tasksCreated++;
-          }
-        } catch (err) {
-          console.error(
-            `Claude extraction failed for #${channel.name}:`,
-            err
+          // Sort chronologically
+          groupMsgs.sort(
+            (a, b) => parseFloat(a.ts) - parseFloat(b.ts)
           );
+
+          // Cap at 15 most recent to stay within prompt bounds
+          const capped = groupMsgs.slice(-15);
+
+          const isThread = capped.length > 1;
+          const batchText = capped
+            .map((m) => {
+              const fromMarcel = marcelId && m.user === marcelId;
+              let prefix: string;
+              if (fromMarcel) {
+                prefix = "[Message FROM Marcel]";
+              } else if (m.senderName) {
+                prefix = `[Message to Marcel from ${m.senderName} in #${channel.name}]`;
+              } else {
+                prefix = `[Message to Marcel in #${channel.name}]`;
+              }
+              return `${prefix}\n${m.text}`;
+            })
+            .join("\n\n---\n\n");
+
+          // Build source context
+          const firstSender = capped.find(
+            (m) => m.senderName && !(marcelId && m.user === marcelId)
+          );
+          const batchSourceContext: Record<string, string> = {
+            channel: channel.name,
+          };
+          if (firstSender?.senderName) {
+            batchSourceContext.sender = firstSender.senderName;
+          }
+
+          try {
+            const extracted = await extractTasks(
+              batchText,
+              isThread ? "slack-thread" : "slack"
+            );
+
+            // Use the most recent message as the anchor for source_url
+            const anchorMsg = capped[capped.length - 1];
+            const sourceUrl = anchorMsg?.permalink || "";
+
+            for (const task of extracted) {
+              if (sourceUrl && taskExistsForUrl(sourceUrl)) continue;
+
+              storeTask(task, sourceUrl, batchSourceContext, {
+                conversation_id: threadKey,
+                slack_thread_ts: anchorMsg?.thread_ts,
+              });
+              tasksCreated++;
+            }
+          } catch (err) {
+            console.error(
+              `Claude extraction failed for #${channel.name} thread:`,
+              err
+            );
+          }
+
+          // Breathe between thread groups
+          groupIdx++;
+          if (groupIdx < threadGroups.size) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
         }
       }
 

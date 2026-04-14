@@ -211,6 +211,18 @@ export function initDb() {
     console.log("Migration: added ms_message_id column to tasks");
   }
 
+  if (!taskColNames.includes("conversation_id")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN conversation_id TEXT`);
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_tasks_conversation_id ON tasks(conversation_id)`
+    );
+    console.log("Migration: added conversation_id column to tasks");
+  }
+  if (!taskColNames.includes("slack_thread_ts")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN slack_thread_ts TEXT`);
+    console.log("Migration: added slack_thread_ts column to tasks");
+  }
+
   // One-shot backfill: populate ms_message_id for OneNote tasks whose legacy
   // source_url is the synthetic "onenote://<page_id>" form. New OneNote tasks
   // store the Graph oneNoteClientUrl in source_url and keep the page id in

@@ -402,6 +402,7 @@ interface RawMessage {
   webLink: string;
   receivedAt: string;
   direction: "inbound" | "outbound";
+  conversationId?: string;
 }
 
 async function fetchInboxMessages(
@@ -410,7 +411,7 @@ async function fetchInboxMessages(
   maxPages: number
 ): Promise<RawMessage[]> {
   const selectFields =
-    "subject,from,toRecipients,bodyPreview,receivedDateTime,webLink,isRead";
+    "subject,from,toRecipients,bodyPreview,receivedDateTime,webLink,isRead,conversationId";
   const filterQuery = `receivedDateTime ge ${sinceTime}`;
   const out: RawMessage[] = [];
 
@@ -436,6 +437,7 @@ async function fetchInboxMessages(
         webLink: msg.webLink || `outlook:${msg.id}`,
         receivedAt: msg.receivedDateTime,
         direction: "inbound",
+        conversationId: msg.conversationId || undefined,
       });
     }
     const next = data["@odata.nextLink"];
@@ -451,7 +453,7 @@ async function fetchSentMessages(
   maxPages: number
 ): Promise<RawMessage[]> {
   const selectFields =
-    "subject,toRecipients,bodyPreview,sentDateTime,webLink";
+    "subject,toRecipients,bodyPreview,sentDateTime,webLink,conversationId";
   const filterQuery = `sentDateTime ge ${sinceTime}`;
   const out: RawMessage[] = [];
 
@@ -475,6 +477,7 @@ async function fetchSentMessages(
           webLink: msg.webLink || `outlook:${msg.id}`,
           receivedAt: msg.sentDateTime,
           direction: "outbound",
+          conversationId: msg.conversationId || undefined,
         });
       }
       const next = data["@odata.nextLink"];
@@ -536,17 +539,48 @@ export async function scanEmails(
     return { messagesScanned: 0, tasksCreated: 0 };
   }
 
-  // Dedup against previously-seen emails
+  // Dedup against previously-seen emails (per-message URL check)
   const relevantMessages = messages.filter((m) => !emailTaskExists(m.webLink));
 
   let tasksCreated = 0;
 
   if (relevantMessages.length > 0 && process.env.ANTHROPIC_API_KEY) {
-    // Batch in chunks of 20 so Claude isn't overwhelmed on deep scans
-    const CHUNK = 20;
-    for (let start = 0; start < relevantMessages.length; start += CHUNK) {
-      const chunk = relevantMessages.slice(start, start + CHUNK);
-      const batchText = chunk
+    // --- Thread-aware extraction ---
+    // Group messages by conversationId so entire email threads are sent to
+    // Claude as one unit. This produces consolidated tasks instead of one
+    // per individual message in a back-and-forth thread.
+    const threadMap = new Map<string, RawMessage[]>();
+    for (const m of relevantMessages) {
+      const key = m.conversationId || `single:${m.id}`;
+      if (!threadMap.has(key)) threadMap.set(key, []);
+      threadMap.get(key)!.push(m);
+    }
+
+    // Conversation-level dedup helper
+    const conversationHasTask = (convId: string): boolean => {
+      const row = db
+        .prepare("SELECT id FROM tasks WHERE conversation_id = ? LIMIT 1")
+        .get(convId);
+      return !!row;
+    };
+
+    let threadIdx = 0;
+    for (const [convKey, threadMsgs] of threadMap.entries()) {
+      // Skip conversations that already produced tasks on a prior scan
+      const isRealConversation = !convKey.startsWith("single:");
+      if (isRealConversation && conversationHasTask(convKey)) continue;
+
+      // Sort chronologically (oldest first) so Claude sees the conversation flow
+      threadMsgs.sort(
+        (a, b) =>
+          new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime()
+      );
+
+      // Cap at 15 most recent messages to stay within reasonable prompt size
+      const capped = threadMsgs.slice(-15);
+
+      const isThread = capped.length > 1;
+      const batchText = capped
         .map((m) => {
           if (m.direction === "outbound") {
             return `[Email FROM Marcel TO ${m.to}]\nSubject: ${m.subject}\n${m.preview}`;
@@ -556,22 +590,26 @@ export async function scanEmails(
         .join("\n\n---\n\n");
 
       try {
-        const extracted = await extractTasks(batchText, "email");
+        // Use "email-thread" source for multi-message conversations so
+        // the extraction prompt adds the "consolidate to NET tasks" hint.
+        const extracted = await extractTasks(
+          batchText,
+          isThread ? "email-thread" : "email"
+        );
 
-        for (let i = 0; i < extracted.length; i++) {
-          const task = extracted[i];
-          const sourceMsg = chunk[Math.min(i, chunk.length - 1)];
-          const sourceUrl = sourceMsg?.webLink || "";
-          const sourceMsgId = sourceMsg?.id || null;
+        // Use the most recent message for source_url / ms_message_id
+        const anchorMsg = capped[capped.length - 1];
 
+        for (const task of extracted) {
+          const sourceUrl = anchorMsg?.webLink || "";
           if (sourceUrl && emailTaskExists(sourceUrl)) continue;
 
           const now = new Date().toISOString();
           const status = task.waiting_on ? "waiting" : "open";
 
           db.prepare(
-            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, ms_message_id, due_date, waiting_on, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO tasks (id, title, description, category, priority, status, source, source_url, ms_message_id, conversation_id, due_date, waiting_on, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             crypto.randomUUID(),
             task.title,
@@ -580,7 +618,8 @@ export async function scanEmails(
             task.priority,
             status,
             sourceUrl,
-            sourceMsgId,
+            anchorMsg?.id || null,
+            isRealConversation ? convKey : null,
             task.due_date || null,
             task.waiting_on || null,
             now,
@@ -592,8 +631,9 @@ export async function scanEmails(
         console.error("[email-scan] Claude extraction failed:", err);
       }
 
-      // Breathe between chunks so we don't stampede the Claude API.
-      if (start + CHUNK < relevantMessages.length) {
+      // Breathe between threads so we don't stampede the Claude API.
+      threadIdx++;
+      if (threadIdx < threadMap.size) {
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
