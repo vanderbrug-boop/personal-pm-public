@@ -36,6 +36,7 @@ export interface ApiTask {
   snoozed_until: string | null;
   source_context: string | null;
   ms_message_id: string | null;
+  project_id: string | null;
   _focus_score?: number;
 }
 
@@ -102,6 +103,18 @@ export interface ApiCalendarEvent {
   synced_at: string;
 }
 
+export interface ApiTaskInteraction {
+  id: string;
+  action: string;
+  details: string | null;
+  created_at: string;
+}
+
+export interface ApiTaskDetail {
+  task: ApiTask;
+  interactions: ApiTaskInteraction[];
+}
+
 export interface ApiWeeklyReview {
   completed_count: number;
   created_count: number;
@@ -116,6 +129,24 @@ export interface ApiWeeklyReview {
     concerns: string;
     suggestion: string;
   } | null;
+}
+
+export interface ApiProject {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  task_count: number;
+  completed_count: number;
+}
+
+export interface ApiProjectDetail {
+  project: ApiProject;
+  tasks: ApiTask[];
 }
 
 export interface ApiStatusCounts {
@@ -133,6 +164,10 @@ export const api = {
     if (params?.priority) query.set("priority", params.priority);
     const qs = query.toString();
     return request<ApiTask[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
+  },
+
+  getTaskDetail(id: string) {
+    return request<ApiTaskDetail>(`/api/tasks/${id}/detail`);
   },
 
   getTaskSummary() {
@@ -303,6 +338,51 @@ export const api = {
   // Weekly review
   generateWeeklyReview() {
     return request<ApiWeeklyReview>("/api/weekly-review", { method: "POST" });
+  },
+
+  // Projects
+  getProjects(status = "active") {
+    return request<ApiProject[]>(`/api/projects?status=${status}`);
+  },
+
+  getProjectDetail(id: string) {
+    return request<ApiProjectDetail>(`/api/projects/${id}`);
+  },
+
+  createProject(project: {
+    name: string;
+    description?: string;
+    category?: string;
+  }) {
+    return request<ApiProject>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(project),
+    });
+  },
+
+  updateProject(id: string, updates: Partial<ApiProject>) {
+    return request<ApiProject>(`/api/projects/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates),
+    });
+  },
+
+  deleteProject(id: string) {
+    return request<{ success: boolean }>(`/api/projects/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  assignTaskToProject(projectId: string, taskId: string) {
+    return request<ApiTask>(`/api/projects/${projectId}/tasks/${taskId}`, {
+      method: "POST",
+    });
+  },
+
+  removeTaskFromProject(projectId: string, taskId: string) {
+    return request<ApiTask>(`/api/projects/${projectId}/tasks/${taskId}`, {
+      method: "DELETE",
+    });
   },
 
   // Health

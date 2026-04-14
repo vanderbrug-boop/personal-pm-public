@@ -13,8 +13,10 @@ interface TaskListProps {
   onFilterChange: (category: string) => void;
   onComplete?: (id: string) => void;
   onActionSheet?: (task: ApiTask) => void;
+  onTaskTap?: (task: ApiTask) => void;
   briefing?: ApiBriefing | null;
   snoozedCount?: number;
+  projectNames?: Record<string, string>;
 }
 
 const PRIMARY_FILTERS: Array<{ key: string; label: string }> = [
@@ -60,6 +62,8 @@ export function TaskList({
   onActionSheet,
   briefing,
   snoozedCount = 0,
+  onTaskTap,
+  projectNames = {},
 }: TaskListProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -421,6 +425,8 @@ export function TaskList({
                       task={task}
                       onComplete={onComplete}
                       onActionSheet={onActionSheet}
+                      onTap={onTaskTap}
+                      projectName={task.project_id ? projectNames[task.project_id] : undefined}
                     />
                   </div>
                 ))}
@@ -495,6 +501,8 @@ export function TaskList({
                       task={task}
                       onComplete={onComplete}
                       onActionSheet={onActionSheet}
+                      onTap={onTaskTap}
+                      projectName={task.project_id ? projectNames[task.project_id] : undefined}
                     />
                   </div>
                 ))}
@@ -511,6 +519,7 @@ export function TaskList({
                     task={task}
                     onComplete={onComplete}
                     onActionSheet={onActionSheet}
+                    projectName={task.project_id ? projectNames[task.project_id] : undefined}
                   />
                 </div>
               ))}

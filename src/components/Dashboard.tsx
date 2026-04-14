@@ -14,13 +14,17 @@ import { MorningBriefingCard } from "@/components/MorningBriefingCard";
 import { EveningBriefingCard } from "@/components/EveningBriefingCard";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { WeeklyReview } from "@/components/WeeklyReview";
+import { TaskDetailPanel } from "@/components/TaskDetailPanel";
+import { ProjectList } from "@/components/ProjectList";
+import { ProjectDetailPanel } from "@/components/ProjectDetailPanel";
+import { CreateProjectModal } from "@/components/CreateProjectModal";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { api } from "@/lib/api";
-import type { ApiTask, ApiBriefing, ApiMorningBriefing, ApiEveningBriefing } from "@/lib/api";
+import type { ApiTask, ApiProject, ApiBriefing, ApiMorningBriefing, ApiEveningBriefing } from "@/lib/api";
 
 function WeeklyReviewCard({ onStart }: { onStart: () => void }) {
   // Show on Sundays (PT timezone)
@@ -89,6 +93,9 @@ export function Dashboard() {
   // Action sheet state
   const [actionSheetTask, setActionSheetTask] = useState<ApiTask | null>(null);
 
+  // Task detail panel
+  const [detailTask, setDetailTask] = useState<ApiTask | null>(null);
+
   // AI briefing
   const [briefing, setBriefing] = useState<ApiBriefing | null>(null);
   const [morningBriefing, setMorningBriefing] = useState<ApiMorningBriefing | null>(null);
@@ -116,6 +123,12 @@ export function Dashboard() {
 
   // Weekly review
   const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
+
+  // Projects
+  const [selectedProject, setSelectedProject] = useState<ApiProject | null>(null);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [projectRefreshKey, setProjectRefreshKey] = useState(0);
+  const [projectNames, setProjectNames] = useState<Record<string, string>>({});
 
   // Scroll container — pull-to-refresh attaches here
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -195,12 +208,31 @@ export function Dashboard() {
   const [snoozedCount, setSnoozedCount] = useState(0);
   const [snoozedTasks, setSnoozedTasks] = useState<ApiTask[]>([]);
 
-  // Undo toast
+  // Undo toast — tracks any reversible action
   const [undoToast, setUndoToast] = useState<{
     id: string;
     title: string;
+    message: string;
+    reverseUpdates: Partial<ApiTask>;
   } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function showUndo(id: string, title: string, message: string, reverseUpdates: Partial<ApiTask>) {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoToast({ id, title, message, reverseUpdates });
+    undoTimerRef.current = setTimeout(() => setUndoToast(null), 5000);
+  }
+
+  // Fetch project names for task card badges
+  useEffect(() => {
+    api.getProjects("active").then((projects) => {
+      const names: Record<string, string> = {};
+      for (const p of projects) {
+        names[p.id] = p.name;
+      }
+      setProjectNames(names);
+    }).catch(() => {});
+  }, [tasks, projectRefreshKey]);
 
   // Fetch briefing, morning/evening briefing, and snoozed count on mount and when tasks change
   useEffect(() => {
@@ -288,9 +320,10 @@ export function Dashboard() {
       const task = tasks.find((t) => t.id === id);
       await completeTask(id);
       if (task) {
-        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-        setUndoToast({ id, title: task.title });
-        undoTimerRef.current = setTimeout(() => setUndoToast(null), 5000);
+        showUndo(id, task.title, `Completed "${task.title}"`, {
+          status: task.status,
+          completed_at: null,
+        } as Partial<ApiTask>);
       }
     },
     [tasks, completeTask]
@@ -299,7 +332,7 @@ export function Dashboard() {
   const handleUndo = useCallback(async () => {
     if (!undoToast) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    await updateTask(undoToast.id, { status: "open" });
+    await updateTask(undoToast.id, undoToast.reverseUpdates);
     setUndoToast(null);
   }, [undoToast, updateTask]);
 
@@ -323,16 +356,29 @@ export function Dashboard() {
   // Action sheet handlers
   const handleSnooze = useCallback(
     async (id: string, options: { hours?: number; until?: string }) => {
+      const task = tasks.find((t) => t.id === id);
       await snoozeTask(id, options);
+      if (task) {
+        showUndo(id, task.title, `Snoozed "${task.title}"`, {
+          snoozed_until: task.snoozed_until ?? null,
+        } as Partial<ApiTask>);
+      }
     },
-    [snoozeTask]
+    [tasks, snoozeTask]
   );
 
   const handleDefer = useCallback(
     async (id: string) => {
+      const task = tasks.find((t) => t.id === id);
       await deferTask(id);
+      if (task) {
+        showUndo(id, task.title, `Deferred "${task.title}"`, {
+          priority: task.priority,
+          snoozed_until: task.snoozed_until ?? null,
+        } as Partial<ApiTask>);
+      }
     },
-    [deferTask]
+    [tasks, deferTask]
   );
 
   const handleWaiting = useCallback(
@@ -344,9 +390,15 @@ export function Dashboard() {
 
   const handleArchive = useCallback(
     async (id: string) => {
+      const task = tasks.find((t) => t.id === id);
       await archiveTask(id);
+      if (task) {
+        showUndo(id, task.title, `Archived "${task.title}"`, {
+          status: task.status,
+        } as Partial<ApiTask>);
+      }
     },
-    [archiveTask]
+    [tasks, archiveTask]
   );
 
   const handleAcknowledgeMorningBriefing = useCallback(async () => {
@@ -420,6 +472,11 @@ export function Dashboard() {
       <WeeklyReviewCard onStart={() => setWeeklyReviewOpen(true)} />
       <ChatPromptBar onTap={() => openChat()} />
       <CalendarView events={events} onEventTap={handleEventTap} />
+      <ProjectList
+        onProjectTap={setSelectedProject}
+        onCreateProject={() => setCreateProjectOpen(true)}
+        refreshKey={projectRefreshKey}
+      />
       <TaskList
         tasks={filteredTasks}
         completedTasks={completedTasks}
@@ -429,8 +486,10 @@ export function Dashboard() {
         onFilterChange={setFilterCategory}
         onComplete={handleComplete}
         onActionSheet={setActionSheetTask}
+        onTaskTap={setDetailTask}
         briefing={briefing}
         snoozedCount={snoozedCount}
+        projectNames={projectNames}
       />
       <ChatPanel
         messages={messages}
@@ -442,6 +501,37 @@ export function Dashboard() {
       />
       <AddTaskButton onCreate={createTask} hidden={chatExpanded} />
 
+      {/* Task detail panel */}
+      <TaskDetailPanel
+        task={detailTask}
+        onClose={() => setDetailTask(null)}
+        onComplete={handleComplete}
+        onActionSheet={setActionSheetTask}
+        projectName={detailTask?.project_id ? projectNames[detailTask.project_id] : undefined}
+      />
+
+      {/* Project detail panel */}
+      <ProjectDetailPanel
+        project={selectedProject}
+        onClose={() => {
+          setSelectedProject(null);
+          setProjectRefreshKey((k) => k + 1);
+        }}
+        onComplete={handleComplete}
+        onActionSheet={setActionSheetTask}
+        onTaskTap={setDetailTask}
+      />
+
+      {/* Create project modal */}
+      <CreateProjectModal
+        open={createProjectOpen}
+        onClose={() => setCreateProjectOpen(false)}
+        onCreate={async (project) => {
+          await api.createProject(project);
+          setProjectRefreshKey((k) => k + 1);
+        }}
+      />
+
       {/* Task action sheet */}
       {actionSheetTask && (
         <TaskActionSheet
@@ -451,7 +541,27 @@ export function Dashboard() {
           onDefer={handleDefer}
           onWaiting={handleWaiting}
           onArchive={handleArchive}
-          onUpdate={updateTask}
+          onUpdate={async (id, updates) => {
+            const task = tasks.find((t) => t.id === id);
+            await updateTask(id, updates);
+            if (task) {
+              // Build reverse updates from original task values
+              const reverse: Partial<ApiTask> = {};
+              if ("category" in updates) reverse.category = task.category;
+              if ("priority" in updates) reverse.priority = task.priority;
+              if ("due_date" in updates) reverse.due_date = task.due_date;
+              if ("status" in updates) reverse.status = task.status;
+
+              const labels: string[] = [];
+              if ("category" in updates) labels.push(`category → ${updates.category}`);
+              if ("priority" in updates) labels.push(`priority → ${updates.priority}`);
+              if ("due_date" in updates) labels.push(updates.due_date ? `due ${updates.due_date}` : "due date cleared");
+              const msg = labels.length > 0
+                ? `Updated "${task.title}": ${labels.join(", ")}`
+                : `Updated "${task.title}"`;
+              showUndo(id, task.title, msg, reverse);
+            }
+          }}
         />
       )}
 
@@ -489,7 +599,7 @@ export function Dashboard() {
           }}
         >
           <span className="truncate mr-3">
-            Completed &ldquo;{undoToast.title}&rdquo;
+            {undoToast.message}
           </span>
           <button
             onClick={handleUndo}

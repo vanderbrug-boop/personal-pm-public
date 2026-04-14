@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import type { ApiTask } from "@/lib/api";
+import { useState, useEffect } from "react";
+import type { ApiTask, ApiProject } from "@/lib/api";
+import { api } from "@/lib/api";
 
 interface TaskActionSheetProps {
   task: ApiTask;
@@ -13,7 +14,7 @@ interface TaskActionSheetProps {
   onUpdate: (id: string, updates: Partial<ApiTask>) => void;
 }
 
-type SubMenu = null | "snooze" | "waiting" | "category" | "priority" | "due";
+type SubMenu = null | "snooze" | "waiting" | "category" | "priority" | "due" | "project";
 
 const CATEGORIES = [
   { value: "work", label: "AcuraStem", color: "var(--work-border)" },
@@ -40,6 +41,11 @@ export function TaskActionSheet({
 }: TaskActionSheetProps) {
   const [subMenu, setSubMenu] = useState<SubMenu>(null);
   const [waitingName, setWaitingName] = useState("");
+  const [projects, setProjects] = useState<ApiProject[]>([]);
+
+  useEffect(() => {
+    api.getProjects("active").then(setProjects).catch(() => {});
+  }, []);
 
   function handleSnoozeOption(hours: number) {
     onSnooze(task.id, { hours });
@@ -223,6 +229,23 @@ export function TaskActionSheet({
               label="Due date"
               subtitle={task.due_date || "None"}
               onClick={() => setSubMenu("due")}
+            />
+
+            {/* Project */}
+            <ActionButton
+              icon={
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--family-text)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              }
+              iconBg="var(--family-bg)"
+              label="Project"
+              subtitle={
+                task.project_id
+                  ? projects.find((p) => p.id === task.project_id)?.name || "Assigned"
+                  : "None"
+              }
+              onClick={() => setSubMenu("project")}
             />
 
             <div className="my-1" style={{ borderTop: "0.5px solid var(--border-color)" }} />
@@ -441,6 +464,76 @@ export function TaskActionSheet({
                 Save
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Project sub-menu */}
+        {subMenu === "project" && (
+          <div className="px-4 pb-4 flex flex-col gap-1">
+            {backButton}
+            {/* No project option */}
+            <button
+              onClick={() => {
+                onUpdate(task.id, { project_id: null } as Partial<ApiTask>);
+                onClose();
+              }}
+              className="flex items-center justify-between px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+            >
+              <span style={{ fontSize: 14, color: "var(--text-secondary)" }}>
+                No project
+              </span>
+              {!task.project_id && (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--work-border)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </button>
+            {projects.map((project) => (
+              <button
+                key={project.id}
+                onClick={() => {
+                  if (task.project_id === project.id) {
+                    onUpdate(task.id, { project_id: null } as Partial<ApiTask>);
+                  } else {
+                    onUpdate(task.id, { project_id: project.id } as Partial<ApiTask>);
+                  }
+                  onClose();
+                }}
+                className="flex items-center justify-between px-3 py-3 rounded-[10px] transition-colors active:bg-[var(--bg-tertiary)]"
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className="rounded-full"
+                    style={{
+                      width: 12,
+                      height: 12,
+                      backgroundColor: `var(--${project.category}-border)`,
+                    }}
+                  />
+                  <div className="text-left">
+                    <span style={{ fontSize: 14, color: "var(--text-primary)" }}>
+                      {project.name}
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--text-tertiary)", marginLeft: 6 }}>
+                      {project.task_count} task{project.task_count !== 1 ? "s" : ""}
+                    </span>
+                  </div>
+                </div>
+                {task.project_id === project.id && (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--work-border)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
+              </button>
+            ))}
+            {projects.length === 0 && (
+              <div
+                className="px-3 py-4 text-center rounded-[10px]"
+                style={{ fontSize: 13, color: "var(--text-tertiary)", backgroundColor: "var(--bg-secondary)" }}
+              >
+                No projects yet. Create one from the Projects section.
+              </div>
+            )}
           </div>
         )}
       </div>

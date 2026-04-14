@@ -299,6 +299,29 @@ export function initDb() {
     );
   `);
 
+  // Projects table — lightweight GTD project grouping
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      category TEXT NOT NULL CHECK (category IN ('work', 'home', 'family', 'creative')),
+      status TEXT DEFAULT 'active' CHECK (status IN ('active', 'completed', 'archived')),
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      completed_at TEXT
+    );
+  `);
+
+  // Migration: add project_id column to tasks
+  const taskCols2 = db
+    .prepare("PRAGMA table_info(tasks)")
+    .all() as Array<{ name: string }>;
+  if (!taskCols2.map((c) => c.name).includes("project_id")) {
+    db.exec(`ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)`);
+    console.log("Migration: added project_id column to tasks");
+  }
+
   console.log("Database initialized");
 }
 

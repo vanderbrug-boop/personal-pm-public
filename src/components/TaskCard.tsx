@@ -9,6 +9,8 @@ interface TaskCardProps {
   task: ApiTask;
   onComplete?: (id: string) => void;
   onActionSheet?: (task: ApiTask) => void;
+  onTap?: (task: ApiTask) => void;
+  projectName?: string;
 }
 
 const SOURCE_ICONS: Record<string, { label: string; icon: string }> = {
@@ -76,7 +78,7 @@ function getDueUrgency(task: ApiTask): "overdue" | "dueSoon" | "onTrack" {
   return "onTrack";
 }
 
-export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
+export function TaskCard({ task, onComplete, onActionSheet, onTap, projectName }: TaskCardProps) {
   const urgency = getUrgency(task);
   const category = task.category as LifeArea;
   const [completing, setCompleting] = useState(false);
@@ -162,9 +164,20 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
   }
 
   function handleTouchEnd() {
+    const wasLongPress = longPressTimer.current === null && isHorizontalSwipe.current === null && swipeX === 0;
     if (longPressTimer.current) {
       clearTimeout(longPressTimer.current);
+      const wasTap = isHorizontalSwipe.current === null && Math.abs(swipeX) < 5;
       longPressTimer.current = null;
+
+      // Clean tap — no swipe, no long-press triggered
+      if (wasTap && onTap) {
+        onTap(task);
+        touchStartX.current = null;
+        touchStartY.current = null;
+        isHorizontalSwipe.current = null;
+        return;
+      }
     }
 
     if (swipeX > 120) {
@@ -231,6 +244,7 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
           transform: swipeX !== 0 ? `translateX(${swipeX}px)` : undefined,
           transition: swipeX !== 0 ? "none" : "transform 0.3s ease",
         }}
+        onClick={() => onTap?.(task)}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -238,7 +252,10 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
         {/* Tap-to-complete checkbox — 44px tap target, 28px visible circle */}
         {onComplete && (
           <button
-            onClick={handleComplete}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleComplete();
+            }}
             className="shrink-0 flex items-center justify-center transition-all active:scale-95"
             style={{
               width: 44,
@@ -415,6 +432,22 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
                   {SOURCE_ICONS[task.source].label}
                 </span>
               )
+            )}
+
+            {projectName && (
+              <span
+                className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5"
+                style={{
+                  fontSize: 11,
+                  backgroundColor: "var(--family-bg)",
+                  color: "var(--family-text)",
+                }}
+              >
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                {projectName}
+              </span>
             )}
 
             {task.status === "waiting" && task.waiting_on && (

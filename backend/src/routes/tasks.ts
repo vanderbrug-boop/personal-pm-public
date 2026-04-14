@@ -99,6 +99,26 @@ tasks.get("/summary", (c) => {
   return c.json({ overdue, dueSoon, onTrack });
 });
 
+// GET /api/tasks/:id/detail — full task detail with interaction history
+tasks.get("/:id/detail", (c) => {
+  const id = c.req.param("id");
+  const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  if (!task) return c.json({ error: "Task not found" }, 404);
+
+  const interactions = db
+    .prepare(
+      "SELECT id, action, details, created_at FROM task_interactions WHERE task_id = ? ORDER BY created_at DESC LIMIT 50"
+    )
+    .all(id) as Array<{
+    id: string;
+    action: string;
+    details: string | null;
+    created_at: string;
+  }>;
+
+  return c.json({ task, interactions });
+});
+
 // POST /api/tasks — create a task manually
 tasks.post("/", async (c) => {
   const body = await c.req.json();
@@ -159,6 +179,7 @@ tasks.patch("/:id", async (c) => {
     "notes",
     "snoozed_until",
     "source_context",
+    "project_id",
   ];
 
   for (const field of allowedFields) {

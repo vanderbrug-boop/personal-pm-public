@@ -9,6 +9,7 @@ import calendarRoutes from "./routes/calendar.js";
 import authRoutes from "./routes/auth.js";
 import slackRoutes from "./routes/slack.js";
 import chatRoutes from "./routes/chat.js";
+import projectRoutes from "./routes/projects.js";
 import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
@@ -60,6 +61,7 @@ app.route("/api/calendar", calendarRoutes);
 app.route("/auth", authRoutes);
 app.route("/api/integrations/slack", slackRoutes);
 app.route("/api/chat", chatRoutes);
+app.route("/api/projects", projectRoutes);
 
 // ---- Morning briefing self-heal ----
 // The node-cron "30 6 * * *" schedule misses when the Railway container is
