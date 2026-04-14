@@ -43,8 +43,9 @@
   --chat-assistant-bg: #f3f4f6;
 }
 
+/* Dark mode: auto (system) OR manual via data-theme="dark" */
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:not([data-theme="light"]) {
     --bg-primary: #0f0f0f;
     --bg-secondary: #1a1a1a;
     --bg-tertiary: #252525;
@@ -83,6 +84,47 @@
     --chat-user-bg: #1a2a3d;
     --chat-assistant-bg: #252525;
   }
+}
+
+/* Dark mode: forced via data-theme="dark" */
+html[data-theme="dark"] {
+  --bg-primary: #0f0f0f;
+  --bg-secondary: #1a1a1a;
+  --bg-tertiary: #252525;
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-tertiary: #6b7280;
+  --border-color: #2d2d2d;
+
+  --work-bg: #1a2a3d;
+  --work-border: #3b82c6;
+  --work-text: #a3cdf0;
+  --work-badge: #2563a0;
+
+  --home-bg: #2d2315;
+  --home-border: #f59e0b;
+  --home-text: #f0c878;
+  --home-badge: #8a5510;
+
+  --family-bg: #252240;
+  --family-border: #7c74d4;
+  --family-text: #c8c4f0;
+  --family-badge: #4a4499;
+
+  --creative-bg: #152e25;
+  --creative-border: #34a87a;
+  --creative-text: #8ee0bb;
+  --creative-badge: #1a7a55;
+
+  --overdue-bg: #3d1a1a;
+  --overdue-text: #f0a0a0;
+  --due-soon-bg: #2d2315;
+  --due-soon-text: #f0c878;
+  --on-track-bg: #152e25;
+  --on-track-text: #8ee0bb;
+
+  --chat-user-bg: #1a2a3d;
+  --chat-assistant-bg: #252525;
 }
 
 

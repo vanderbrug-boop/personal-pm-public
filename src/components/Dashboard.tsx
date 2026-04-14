@@ -25,6 +25,7 @@ import { useChat } from "@/hooks/useChat";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { api } from "@/lib/api";
 import type { ApiTask, ApiProject, ApiBriefing, ApiMorningBriefing, ApiEveningBriefing } from "@/lib/api";
+import { hapticMedium } from "@/lib/haptics";
 
 function WeeklyReviewCard({ onStart }: { onStart: () => void }) {
   // Show on Sundays (PT timezone)
@@ -602,7 +603,7 @@ export function Dashboard() {
             {undoToast.message}
           </span>
           <button
-            onClick={handleUndo}
+            onClick={() => { hapticMedium(); handleUndo(); }}
             className="shrink-0 font-semibold"
             style={{ color: "var(--work-badge)" }}
           >

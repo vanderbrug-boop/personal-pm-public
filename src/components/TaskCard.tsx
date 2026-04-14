@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import type { ApiTask } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
 import type { LifeArea } from "@/lib/types";
+import { hapticSuccess, hapticMedium, hapticWarning } from "@/lib/haptics";
 
 interface TaskCardProps {
   task: ApiTask;
@@ -120,6 +121,7 @@ export function TaskCard({ task, onComplete, onActionSheet, onTap, projectName }
   function handleComplete() {
     if (!onComplete || completing) return;
     setCompleting(true);
+    hapticSuccess();
     // Allow animation to play, then trigger the actual complete
     setTimeout(() => onComplete(task.id), 600);
   }
@@ -132,6 +134,7 @@ export function TaskCard({ task, onComplete, onActionSheet, onTap, projectName }
     // Start long-press timer
     if (onActionSheet) {
       longPressTimer.current = setTimeout(() => {
+        hapticWarning();
         onActionSheet(task);
         touchStartX.current = null; // Cancel swipe
       }, 500);
@@ -183,6 +186,7 @@ export function TaskCard({ task, onComplete, onActionSheet, onTap, projectName }
     if (swipeX > 120) {
       handleComplete();
     } else if (swipeX < -80 && onActionSheet) {
+      hapticMedium();
       onActionSheet(task);
     }
     setSwipeX(0);

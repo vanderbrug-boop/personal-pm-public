@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { api } from "@/lib/api";
+import { hapticLight } from "@/lib/haptics";
 
 interface IntegrationInfo {
   connected: boolean;
@@ -46,6 +47,24 @@ export function SettingsPanel({ open, onClose, onCalendarChanged, onWeeklyReview
   const [calPrefs, setCalPrefs] = useState<CalendarPref[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  // Theme: "system" | "light" | "dark"
+  const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
+    if (typeof window === "undefined") return "system";
+    return (localStorage.getItem("theme") as "light" | "dark") || "system";
+  });
+
+  function applyTheme(t: "system" | "light" | "dark") {
+    setTheme(t);
+    hapticLight();
+    if (t === "system") {
+      localStorage.removeItem("theme");
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      localStorage.setItem("theme", t);
+      document.documentElement.setAttribute("data-theme", t);
+    }
+  }
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -234,6 +253,38 @@ export function SettingsPanel({ open, onClose, onCalendarChanged, onWeeklyReview
               </svg>
             </button>
           )}
+
+          {/* Appearance */}
+          <h3
+            className="uppercase tracking-wider font-semibold mb-3"
+            style={{ fontSize: 10, color: "var(--text-tertiary)" }}
+          >
+            Appearance
+          </h3>
+          <div
+            className="flex items-center rounded-[8px] p-0.5 mb-4"
+            style={{ backgroundColor: "var(--bg-tertiary)" }}
+          >
+            {(["light", "system", "dark"] as const).map((opt) => (
+              <button
+                key={opt}
+                onClick={() => applyTheme(opt)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-[6px] py-2 transition-all"
+                style={{
+                  fontSize: 12,
+                  fontWeight: theme === opt ? 600 : 400,
+                  backgroundColor: theme === opt ? "var(--bg-primary)" : "transparent",
+                  color: theme === opt ? "var(--text-primary)" : "var(--text-tertiary)",
+                  boxShadow: theme === opt ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
+                }}
+              >
+                <span style={{ fontSize: 14 }}>
+                  {opt === "light" ? "\u2600\uFE0F" : opt === "dark" ? "\uD83C\uDF19" : "\u2699\uFE0F"}
+                </span>
+                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+              </button>
+            ))}
+          </div>
 
           {/* Integrations */}
           <h3
