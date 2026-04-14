@@ -256,6 +256,13 @@ export function TaskCard({ task, onComplete, onActionSheet, onTap, projectName }
               e.stopPropagation();
               handleComplete();
             }}
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => {
+              e.stopPropagation();
+              // Prevent the synthetic click from also firing onTap via parent onClick
+              e.preventDefault();
+              handleComplete();
+            }}
             className="shrink-0 flex items-center justify-center transition-all active:scale-95"
             style={{
               width: 44,
