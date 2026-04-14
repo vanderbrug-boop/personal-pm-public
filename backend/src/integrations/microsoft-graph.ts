@@ -182,6 +182,7 @@ async function getAccessToken(provider: MSProvider = "microsoft"): Promise<strin
         refresh_token: string | null;
         expires_at: string | null;
         tenant_id: string | null;
+        scope: string | null;
       }
     | undefined;
 
@@ -194,7 +195,7 @@ async function getAccessToken(provider: MSProvider = "microsoft"): Promise<strin
     const expiresAt = new Date(tokenRow.expires_at).getTime();
     const now = Date.now();
     if (now > expiresAt - 5 * 60 * 1000) {
-      return refreshAccessToken(provider, tokenRow.refresh_token, tokenRow.tenant_id);
+      return refreshAccessToken(provider, tokenRow.refresh_token, tokenRow.tenant_id, tokenRow.scope);
     }
   }
 
@@ -204,7 +205,8 @@ async function getAccessToken(provider: MSProvider = "microsoft"): Promise<strin
 async function refreshAccessToken(
   provider: MSProvider,
   refreshToken: string | null,
-  tenantId: string | null
+  tenantId: string | null,
+  storedScope: string | null = null
 ): Promise<string> {
   if (!refreshToken) {
     throw new Error(`No refresh token — re-authorize at /auth/microsoft`);
@@ -212,12 +214,19 @@ async function refreshAccessToken(
 
   const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
   const tenant = tenantId || configTenantId;
+
+  // Use the scope that was originally consented — NOT DEFAULT_SCOPES.
+  // If we request scopes the user hasn't consented to (e.g. Mail.ReadWrite
+  // when only Mail.Read was authorized), Azure AD rejects the refresh.
+  // After re-authorization with new scopes, storedScope will update.
+  const refreshScope = storedScope || DEFAULT_SCOPES;
+
   const body = new URLSearchParams({
     client_id: clientId,
     client_secret: clientSecret,
     refresh_token: refreshToken,
     grant_type: "refresh_token",
-    scope: DEFAULT_SCOPES,
+    scope: refreshScope,
   });
 
   const res = await fetch(
@@ -241,11 +250,12 @@ async function refreshAccessToken(
     : null;
 
   db.prepare(
-    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ? WHERE provider = ?`
+    `UPDATE oauth_tokens SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, scope = COALESCE(?, scope), updated_at = ? WHERE provider = ?`
   ).run(
     tokens.access_token,
     tokens.refresh_token || null,
     expiresAt,
+    tokens.scope || null,
     now,
     provider
   );
