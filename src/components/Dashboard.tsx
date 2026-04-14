@@ -405,6 +405,7 @@ export function Dashboard() {
           onDefer={handleDefer}
           onWaiting={handleWaiting}
           onArchive={handleArchive}
+          onUpdate={updateTask}
         />
       )}
 

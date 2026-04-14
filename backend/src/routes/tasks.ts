@@ -194,6 +194,25 @@ tasks.patch("/:id", async (c) => {
       JSON.stringify({ from: existing.priority, to: body.priority })
     );
   }
+  if (body.category && body.category !== existing.category) {
+    logInteraction(
+      id,
+      "category_changed",
+      JSON.stringify({
+        from: existing.category,
+        to: body.category,
+        source: existing.source,
+        title: existing.title,
+      })
+    );
+  }
+  if (body.due_date && body.due_date !== existing.due_date) {
+    logInteraction(
+      id,
+      "due_date_changed",
+      JSON.stringify({ from: existing.due_date, to: body.due_date })
+    );
+  }
 
   const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
   return c.json(updated);
