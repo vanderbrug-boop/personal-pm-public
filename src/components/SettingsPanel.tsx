@@ -27,6 +27,7 @@ interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
   onCalendarChanged?: () => void;
+  onWeeklyReview?: () => void;
 }
 
 function formatTimeAgo(isoString: string | null | undefined): string {
@@ -40,7 +41,7 @@ function formatTimeAgo(isoString: string | null | undefined): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export function SettingsPanel({ open, onClose, onCalendarChanged }: SettingsPanelProps) {
+export function SettingsPanel({ open, onClose, onCalendarChanged, onWeeklyReview }: SettingsPanelProps) {
   const [status, setStatus] = useState<StatusData | null>(null);
   const [calPrefs, setCalPrefs] = useState<CalendarPref[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -201,6 +202,39 @@ export function SettingsPanel({ open, onClose, onCalendarChanged }: SettingsPane
         </div>
 
         <div className="px-4 py-4">
+          {/* Weekly Review */}
+          {onWeeklyReview && (
+            <button
+              onClick={() => {
+                onClose();
+                setTimeout(() => onWeeklyReview(), 300);
+              }}
+              className="w-full rounded-[10px] px-3 py-3 mb-4 flex items-center gap-3 active:opacity-80 transition-opacity"
+              style={{ backgroundColor: "var(--family-bg)" }}
+            >
+              <span style={{ fontSize: 18 }}>📋</span>
+              <div className="text-left flex-1">
+                <div className="font-medium" style={{ fontSize: 13, color: "var(--family-text)" }}>
+                  Weekly Review
+                </div>
+                <div style={{ fontSize: 11, color: "var(--family-text)", opacity: 0.7 }}>
+                  Review all tasks and clean up your list
+                </div>
+              </div>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="var(--family-text)"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          )}
+
           {/* Integrations */}
           <h3
             className="uppercase tracking-wider font-semibold mb-3"

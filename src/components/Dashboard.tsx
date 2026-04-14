@@ -13,6 +13,7 @@ import { NotificationCard } from "@/components/NotificationCard";
 import { MorningBriefingCard } from "@/components/MorningBriefingCard";
 import { EveningBriefingCard } from "@/components/EveningBriefingCard";
 import { SettingsPanel } from "@/components/SettingsPanel";
+import { WeeklyReview } from "@/components/WeeklyReview";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { useTasks } from "@/hooks/useTasks";
 import { useCalendar } from "@/hooks/useCalendar";
@@ -20,6 +21,46 @@ import { useChat } from "@/hooks/useChat";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { api } from "@/lib/api";
 import type { ApiTask, ApiBriefing, ApiMorningBriefing, ApiEveningBriefing } from "@/lib/api";
+
+function WeeklyReviewCard({ onStart }: { onStart: () => void }) {
+  // Show on Sundays (PT timezone)
+  const dayPT = new Date().toLocaleDateString("en-US", {
+    weekday: "long",
+    timeZone: "America/Los_Angeles",
+  });
+  if (dayPT !== "Sunday") return null;
+
+  return (
+    <div className="px-4 pt-2">
+      <button
+        onClick={onStart}
+        className="w-full rounded-[12px] border-thin px-4 py-3 flex items-center gap-3 active:opacity-80 transition-opacity"
+        style={{ backgroundColor: "var(--family-bg)", borderColor: "var(--family-border)" }}
+      >
+        <span style={{ fontSize: 20 }}>📋</span>
+        <div className="text-left flex-1">
+          <div className="font-semibold" style={{ fontSize: 14, color: "var(--family-text)" }}>
+            Weekly Review
+          </div>
+          <div style={{ fontSize: 12, color: "var(--family-text)", opacity: 0.7 }}>
+            Review your tasks and start the week fresh
+          </div>
+        </div>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="var(--family-text)"
+          strokeWidth="2"
+          strokeLinecap="round"
+        >
+          <path d="m9 18 6-6-6-6" />
+        </svg>
+      </button>
+    </div>
+  );
+}
 
 export function Dashboard() {
   const {
@@ -72,6 +113,9 @@ export function Dashboard() {
 
   // Settings panel
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Weekly review
+  const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
 
   // Scroll container — pull-to-refresh attaches here
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -372,6 +416,8 @@ export function Dashboard() {
           onAcknowledge={handleAcknowledgeEveningBriefing}
         />
       )}
+      {/* Weekly review nudge — show on Sundays or via settings */}
+      <WeeklyReviewCard onStart={() => setWeeklyReviewOpen(true)} />
       <ChatPromptBar onTap={() => openChat()} />
       <CalendarView events={events} onEventTap={handleEventTap} />
       <TaskList
@@ -409,8 +455,27 @@ export function Dashboard() {
         />
       )}
 
+      {/* Weekly review */}
+      <WeeklyReview
+        open={weeklyReviewOpen}
+        onClose={() => {
+          setWeeklyReviewOpen(false);
+          refresh();
+        }}
+        onTaskAction={async (id, action) => {
+          if (action === "done") await completeTask(id);
+          else if (action === "archive") await archiveTask(id);
+        }}
+        onTaskUpdate={updateTask}
+      />
+
       {/* Settings panel */}
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} onCalendarChanged={refreshCalendar} />
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onCalendarChanged={refreshCalendar}
+        onWeeklyReview={() => setWeeklyReviewOpen(true)}
+      />
 
       {/* Undo toast */}
       {undoToast && (

@@ -13,6 +13,7 @@ import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
 import { generateEveningBriefing } from "./services/evening-briefing.js";
+import { generateWeeklyReview } from "./services/weekly-review.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
 import { getTodayPT } from "./timezone.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
@@ -203,6 +204,17 @@ app.post("/api/briefings/regenerate", async (c) => {
   } catch (err) {
     console.error(`${type} briefing regeneration failed:`, err);
     return c.json({ success: false, error: String(err) }, 500);
+  }
+});
+
+// POST /api/weekly-review — generate weekly review data
+app.post("/api/weekly-review", async (c) => {
+  try {
+    const review = await generateWeeklyReview();
+    return c.json(review);
+  } catch (err) {
+    console.error("Weekly review generation failed:", err);
+    return c.json({ error: "Weekly review generation failed" }, 500);
   }
 });
 

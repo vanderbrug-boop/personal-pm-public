@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo, useRef } from "react";
 import type { ApiTask, ApiBriefing } from "@/lib/api";
 import { LIFE_AREA_LABELS } from "@/lib/colors";
 import type { LifeArea } from "@/lib/types";
@@ -61,10 +61,38 @@ export function TaskList({
   briefing,
   snoozedCount = 0,
 }: TaskListProps) {
-  const filteredCompleted =
-    filterCategory === "all"
-      ? completedTasks
-      : completedTasks.filter((t) => t.category === filterCategory);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const isSearching = searchQuery.trim().length > 0;
+
+  // Filter tasks by search query (title + description)
+  const searchFilteredTasks = useMemo(() => {
+    if (!isSearching) return tasks;
+    const q = searchQuery.toLowerCase().trim();
+    return tasks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.description && t.description.toLowerCase().includes(q)) ||
+        (t.waiting_on && t.waiting_on.toLowerCase().includes(q))
+    );
+  }, [tasks, searchQuery, isSearching]);
+
+  const filteredCompleted = useMemo(() => {
+    let filtered =
+      filterCategory === "all"
+        ? completedTasks
+        : completedTasks.filter((t) => t.category === filterCategory);
+    if (isSearching) {
+      const q = searchQuery.toLowerCase().trim();
+      filtered = filtered.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          (t.description && t.description.toLowerCase().includes(q))
+      );
+    }
+    return filtered;
+  }, [completedTasks, filterCategory, searchQuery, isSearching]);
 
   // Split tasks into sections based on focus briefing and status
   const focusIds = new Set(briefing?.focus_ids || []);
@@ -72,7 +100,7 @@ export function TaskList({
   const upNextTasks: ApiTask[] = [];
   const waitingTasks: ApiTask[] = [];
 
-  for (const task of tasks) {
+  for (const task of searchFilteredTasks) {
     if (task.status === "waiting") {
       waitingTasks.push(task);
     } else if (focusIds.has(task.id)) {
@@ -88,7 +116,7 @@ export function TaskList({
     focusTasks.push(...topTasks);
   }
 
-  const totalActive = tasks.filter((t) => t.status !== "waiting").length;
+  const totalActive = searchFilteredTasks.filter((t) => t.status !== "waiting").length;
 
   // Track whether "More" is expanded
   const [showMore, setShowMore] = useState(false);
@@ -147,7 +175,7 @@ export function TaskList({
 
   return (
     <section className="px-4 py-2">
-      {/* Section header with count */}
+      {/* Section header with count + search */}
       <div className="flex items-center gap-2 mb-2">
         <h2
           className="font-semibold"
@@ -164,9 +192,111 @@ export function TaskList({
               color: "var(--text-secondary)",
             }}
           >
-            {tasks.length}
+            {isSearching ? `${searchFilteredTasks.length}/${tasks.length}` : tasks.length}
           </span>
         )}
+        <div className="flex-1" />
+        {/* Search toggle */}
+        <button
+          onClick={() => {
+            if (searchOpen) {
+              setSearchQuery("");
+              setSearchOpen(false);
+            } else {
+              setSearchOpen(true);
+              setTimeout(() => searchInputRef.current?.focus(), 50);
+            }
+          }}
+          className="flex items-center justify-center rounded-full transition-colors"
+          style={{
+            width: 28,
+            height: 28,
+            backgroundColor: searchOpen ? "var(--work-bg)" : "transparent",
+            color: searchOpen ? "var(--work-text)" : "var(--text-tertiary)",
+          }}
+          aria-label="Search tasks"
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Search input (expandable) */}
+      <div
+        className="overflow-hidden transition-all"
+        style={{
+          maxHeight: searchOpen ? 44 : 0,
+          opacity: searchOpen ? 1 : 0,
+          marginBottom: searchOpen ? 8 : 0,
+        }}
+      >
+        <div className="relative">
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search tasks..."
+            className="w-full bg-transparent outline-none py-2 pl-8 pr-8 rounded-[10px] border-thin"
+            style={{
+              fontSize: 13,
+              color: "var(--text-primary)",
+              backgroundColor: "var(--bg-secondary)",
+            }}
+          />
+          <svg
+            className="absolute left-2.5 top-1/2 -translate-y-1/2"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--text-tertiary)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+          {searchQuery && (
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full"
+              style={{
+                width: 18,
+                height: 18,
+                backgroundColor: "var(--text-tertiary)",
+                opacity: 0.5,
+              }}
+            >
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#fff"
+                strokeWidth="3"
+                strokeLinecap="round"
+              >
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Primary filter chips */}
@@ -213,7 +343,7 @@ export function TaskList({
       )}
 
       {/* Task list or empty state */}
-      {tasks.length === 0 ? (
+      {searchFilteredTasks.length === 0 ? (
         <div
           className="rounded-[12px] border-thin py-8 flex flex-col items-center justify-center gap-2"
           style={{ backgroundColor: "var(--bg-secondary)" }}
@@ -235,18 +365,22 @@ export function TaskList({
             className="font-medium"
             style={{ fontSize: 14, color: "var(--text-primary)" }}
           >
-            {filterCategory === "all"
-              ? "All caught up!"
-              : filterCategory === "snoozed"
-                ? "No snoozed tasks"
-                : `Nothing for ${LIFE_AREA_LABELS[filterCategory as LifeArea] || filterCategory}`}
+            {isSearching
+              ? "No matches"
+              : filterCategory === "all"
+                ? "All caught up!"
+                : filterCategory === "snoozed"
+                  ? "No snoozed tasks"
+                  : `Nothing for ${LIFE_AREA_LABELS[filterCategory as LifeArea] || filterCategory}`}
           </span>
           <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-            {filterCategory === "all"
-              ? "Your PM agent will surface tasks as they come in"
-              : filterCategory === "snoozed"
-                ? "Snoozed tasks will appear here"
-                : "Tasks from Slack, email, and OneNote will appear here"}
+            {isSearching
+              ? `No tasks match "${searchQuery.trim()}"`
+              : filterCategory === "all"
+                ? "Your PM agent will surface tasks as they come in"
+                : filterCategory === "snoozed"
+                  ? "Snoozed tasks will appear here"
+                  : "Tasks from Slack, email, and OneNote will appear here"}
           </span>
         </div>
       ) : (

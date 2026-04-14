@@ -118,7 +118,8 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
   function handleComplete() {
     if (!onComplete || completing) return;
     setCompleting(true);
-    setTimeout(() => onComplete(task.id), 350);
+    // Allow animation to play, then trigger the actual complete
+    setTimeout(() => onComplete(task.id), 600);
   }
 
   function handleTouchStart(e: React.TouchEvent) {
@@ -224,12 +225,11 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
       )}
 
       <div
-        className="flex items-start gap-3 rounded-[8px] border-thin p-3"
+        className={`flex items-start gap-3 rounded-[8px] border-thin p-3${completing ? " task-complete-out" : ""}`}
         style={{
           backgroundColor: "var(--bg-secondary)",
           transform: swipeX !== 0 ? `translateX(${swipeX}px)` : undefined,
-          transition: swipeX !== 0 ? "none" : "transform 0.2s ease, opacity 0.3s ease",
-          opacity: completing ? 0 : 1,
+          transition: swipeX !== 0 ? "none" : "transform 0.3s ease",
         }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
@@ -294,7 +294,12 @@ export function TaskCard({ task, onComplete, onActionSheet }: TaskCardProps) {
           <div className="flex items-start gap-1">
             <div
               className="flex-1 font-medium leading-snug"
-              style={{ fontSize: 14, color: "var(--text-primary)" }}
+              style={{
+                fontSize: 14,
+                color: completing ? "var(--text-tertiary)" : "var(--text-primary)",
+                textDecoration: completing ? "line-through" : "none",
+                transition: "color 0.3s ease, text-decoration 0.3s ease",
+              }}
             >
               {task.title}
             </div>

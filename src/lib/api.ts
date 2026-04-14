@@ -102,6 +102,22 @@ export interface ApiCalendarEvent {
   synced_at: string;
 }
 
+export interface ApiWeeklyReview {
+  completed_count: number;
+  created_count: number;
+  archived_count: number;
+  open_tasks: ApiTask[];
+  waiting_tasks: ApiTask[];
+  deferred_tasks: ApiTask[];
+  stale_tasks: ApiTask[];
+  completed_this_week: ApiTask[];
+  ai_summary: {
+    wins: string;
+    concerns: string;
+    suggestion: string;
+  } | null;
+}
+
 export interface ApiStatusCounts {
   overdue: number;
   dueSoon: number;
@@ -282,6 +298,11 @@ export const api = {
       "/api/sync",
       { method: "POST" }
     );
+  },
+
+  // Weekly review
+  generateWeeklyReview() {
+    return request<ApiWeeklyReview>("/api/weekly-review", { method: "POST" });
   },
 
   // Health
