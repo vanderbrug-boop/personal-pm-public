@@ -35,17 +35,18 @@ export async function syncWorkCalendarForDate(
   const dayEndUTC = ptToUTC(`${date}T23:59:59`);
 
   const data = await graphGet(
-    `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
+    `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,onlineMeeting&$orderby=start/dateTime&$top=100`,
     { Prefer: 'outlook.timezone="America/Los_Angeles"' },
     provider
   );
 
   const events = data.value || [];
   const upsertStmt = db.prepare(`
-    INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, category, provider, synced_at)
-    VALUES (?, ?, ?, ?, ?, 'Outlook', 'work', 'microsoft', datetime('now'))
+    INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, category, provider, join_url, web_link, synced_at)
+    VALUES (?, ?, ?, ?, ?, 'Outlook', 'work', 'microsoft', ?, ?, datetime('now'))
     ON CONFLICT(ms_event_id) DO UPDATE SET
-      title = excluded.title, start_time = excluded.start_time, end_time = excluded.end_time, synced_at = excluded.synced_at
+      title = excluded.title, start_time = excluded.start_time, end_time = excluded.end_time,
+      join_url = excluded.join_url, web_link = excluded.web_link, synced_at = excluded.synced_at
   `);
 
   let synced = 0;
@@ -64,7 +65,9 @@ export async function syncWorkCalendarForDate(
     }
     const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
     const eventId = event.id || crypto.randomUUID();
-    upsertStmt.run(crypto.randomUUID(), eventId, title, startTimeStr, endTimeStr);
+    const joinUrl = event.onlineMeeting?.joinUrl || null;
+    const webLink = event.webLink || null;
+    upsertStmt.run(crypto.randomUUID(), eventId, title, startTimeStr, endTimeStr, joinUrl, webLink);
     synced++;
   }
   console.log(`Microsoft Calendar: synced ${synced} events for ${date}`);
@@ -321,6 +324,30 @@ export async function graphRequest(
   }
 }
 
+// ---- Email Flagging ----
+
+/**
+ * Flag an email in Outlook to indicate it's been captured as a task.
+ * Uses the "followUp" flag which shows as a flag icon in Outlook.
+ * Requires Mail.ReadWrite scope.
+ */
+async function flagEmailAsCaptured(
+  provider: MSProvider,
+  messageId: string
+): Promise<void> {
+  await graphRequest(
+    "PATCH",
+    `/me/messages/${encodeURIComponent(messageId)}`,
+    {
+      flag: {
+        flagStatus: "flagged",
+      },
+    },
+    provider
+  );
+  console.log(`[email-flag] Flagged message ${messageId.slice(0, 30)}...`);
+}
+
 // ---- Email Scanning ----
 
 function getLastEmailSyncTime(): string | null {
@@ -535,6 +562,10 @@ export async function scanEmails(
         })
         .join("\n\n---\n\n");
 
+      // Use the most recent message for source_url / ms_message_id
+      const anchorMsg = capped[capped.length - 1];
+      let threadTasksCreated = 0;
+
       try {
         // Use "email-thread" source for multi-message conversations so
         // the extraction prompt adds the "consolidate to NET tasks" hint.
@@ -542,9 +573,6 @@ export async function scanEmails(
           batchText,
           isThread ? "email-thread" : "email"
         );
-
-        // Use the most recent message for source_url / ms_message_id
-        const anchorMsg = capped[capped.length - 1];
 
         for (const task of extracted) {
           const sourceUrl = anchorMsg?.webLink || "";
@@ -572,9 +600,19 @@ export async function scanEmails(
             now
           );
           tasksCreated++;
+          threadTasksCreated++;
         }
       } catch (err) {
         console.error("[email-scan] Claude extraction failed:", err);
+      }
+
+      // Flag processed emails in Outlook so Marcel knows they've been captured
+      if (threadTasksCreated > 0 && anchorMsg?.id) {
+        try {
+          await flagEmailAsCaptured(provider, anchorMsg.id);
+        } catch (err) {
+          console.error("[email-scan] Failed to flag email:", err);
+        }
       }
 
       // Breathe between threads so we don't stampede the Claude API.
@@ -773,7 +811,7 @@ export async function syncWorkCalendar(
   let data: any;
   try {
     data = await graphGet(
-      `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay&$orderby=start/dateTime&$top=100`,
+      `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,onlineMeeting&$orderby=start/dateTime&$top=100`,
       { Prefer: 'outlook.timezone="America/Los_Angeles"' },
       provider
     );
@@ -795,8 +833,8 @@ export async function syncWorkCalendar(
   let synced = 0;
 
   const upsertStmt = db.prepare(`
-    INSERT INTO calendar_events (id, ms_event_id, provider, title, start_time, end_time, calendar_name, calendar_id, category, attendees, organizer, description, synced_at)
-    VALUES (?, ?, 'microsoft', ?, ?, ?, ?, ?, 'work', ?, ?, ?, ?)
+    INSERT INTO calendar_events (id, ms_event_id, provider, title, start_time, end_time, calendar_name, calendar_id, category, attendees, organizer, description, join_url, web_link, synced_at)
+    VALUES (?, ?, 'microsoft', ?, ?, ?, ?, ?, 'work', ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ms_event_id) DO UPDATE SET
       title = excluded.title,
       start_time = excluded.start_time,
@@ -806,6 +844,8 @@ export async function syncWorkCalendar(
       attendees = excluded.attendees,
       organizer = excluded.organizer,
       description = excluded.description,
+      join_url = excluded.join_url,
+      web_link = excluded.web_link,
       synced_at = excluded.synced_at
   `);
 
@@ -847,6 +887,10 @@ export async function syncWorkCalendar(
     const organizerName = event.organizer?.emailAddress?.name || event.organizer?.emailAddress?.address?.split("@")[0] || null;
     const eventDescription = event.bodyPreview || null;
 
+    // Teams join link (onlineMeeting.joinUrl) and Outlook web link
+    const joinUrl = event.onlineMeeting?.joinUrl || null;
+    const webLink = event.webLink || null;
+
     upsertStmt.run(
       crypto.randomUUID(),
       eventId,
@@ -858,6 +902,8 @@ export async function syncWorkCalendar(
       attendees.length > 0 ? JSON.stringify(attendees) : null,
       organizerName,
       eventDescription,
+      joinUrl,
+      webLink,
       new Date().toISOString()
     );
 

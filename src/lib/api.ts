@@ -101,6 +101,8 @@ export interface ApiCalendarEvent {
   calendar_id: string | null;
   category: string;
   synced_at: string;
+  join_url: string | null;
+  web_link: string | null;
 }
 
 export interface ApiTaskInteraction {

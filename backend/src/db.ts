@@ -299,6 +299,20 @@ export function initDb() {
     );
   `);
 
+  // Migration: add join_url and web_link columns to calendar_events
+  const calCols = db
+    .prepare("PRAGMA table_info(calendar_events)")
+    .all() as Array<{ name: string }>;
+  const calColNames = calCols.map((c) => c.name);
+  if (!calColNames.includes("join_url")) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN join_url TEXT`);
+    console.log("Migration: added join_url column to calendar_events");
+  }
+  if (!calColNames.includes("web_link")) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN web_link TEXT`);
+    console.log("Migration: added web_link column to calendar_events");
+  }
+
   // Projects table — lightweight GTD project grouping
   db.exec(`
     CREATE TABLE IF NOT EXISTS projects (

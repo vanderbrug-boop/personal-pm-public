@@ -41,6 +41,11 @@ function getNote(event: ApiCalendarEvent | CalendarEvent): string | undefined {
   return undefined;
 }
 
+function getJoinUrl(event: ApiCalendarEvent | CalendarEvent): string | null {
+  if ("join_url" in event) return event.join_url || null;
+  return null;
+}
+
 function isAllDay(event: ApiCalendarEvent | CalendarEvent): boolean {
   const title = getTitle(event);
   return title.startsWith("[All day]");
@@ -279,6 +284,7 @@ function SwipeableEvent({
   const allDay = isAllDay(event);
   const time = allDay ? "All day" : formatTime(getStartTime(event));
   const displayTitle = allDay ? title.replace("[All day] ", "") : title;
+  const joinUrl = getJoinUrl(event);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const startXRef = useRef(0);
@@ -429,6 +435,30 @@ function SwipeableEvent({
             </div>
           )}
         </div>
+        {/* Teams join button */}
+        {joinUrl && !dimmed && (
+          <a
+            href={joinUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0 flex items-center gap-1 rounded-full px-2.5 py-1 self-center transition-opacity active:opacity-70"
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              backgroundColor: "var(--work-bg)",
+              color: "var(--work-text)",
+              border: "1px solid var(--work-border)",
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m15.5 7.5 5-5M21 3l-5 5" />
+              <path d="M8.5 16.5l-5 5M3 21l5-5" />
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+            </svg>
+            Join
+          </a>
+        )}
       </div>
     </div>
   );
