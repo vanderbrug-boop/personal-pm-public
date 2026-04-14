@@ -354,6 +354,9 @@ function ensureTaskIsWaitingForPage(pageId: string, waitingOn: string): boolean 
     | { id: string; status: string }
     | undefined;
   if (!row) return false;
+  // Respect user decisions: never resurrect tasks that Marcel has
+  // explicitly archived or marked done. Only flip open → waiting.
+  if (row.status === "archived" || row.status === "done") return true;
   if (row.status !== "waiting") {
     db.prepare(
       "UPDATE tasks SET status = 'waiting', waiting_on = COALESCE(waiting_on, ?), updated_at = ? WHERE id = ?"
