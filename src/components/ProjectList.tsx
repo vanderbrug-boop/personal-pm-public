@@ -31,9 +31,6 @@ export function ProjectList({ onProjectTap, onCreateProject, refreshKey }: Proje
     load();
   }, [load, refreshKey]);
 
-  // Don't render the section at all if no projects and not loading
-  if (!loading && projects.length === 0) return null;
-
   return (
     <section className="px-4 py-2">
       <div className="flex items-center gap-2 mb-2">
@@ -91,6 +88,32 @@ export function ProjectList({ onProjectTap, onCreateProject, refreshKey }: Proje
             />
           ))}
         </div>
+      ) : projects.length === 0 ? (
+        <button
+          onClick={onCreateProject}
+          className="w-full rounded-[10px] border-thin py-4 flex flex-col items-center gap-1.5 transition-opacity active:opacity-70"
+          style={{ backgroundColor: "var(--bg-secondary)" }}
+        >
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--text-tertiary)"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            <path d="M12 11v6M9 14h6" />
+          </svg>
+          <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>
+            Create your first project
+          </span>
+          <span style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
+            Group related tasks together
+          </span>
+        </button>
       ) : (
         <div className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-1 snap-x snap-mandatory" style={{ scrollbarWidth: "none" }}>
           {projects.map((project) => (
