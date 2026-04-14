@@ -163,14 +163,27 @@ export interface CalendarEventInfo {
 /**
  * Creates a calendar event on Marcel's primary work calendar.
  */
+/**
+ * Strip timezone offset (Z, +00:00, -07:00 etc.) from a datetime string.
+ * Graph ignores the timeZone field if the dateTime has an offset, which
+ * causes wrong-day bugs. We always provide timeZone explicitly, so the
+ * datetime should be naive (no offset).
+ */
+function stripTzOffset(dt: string): string {
+  // Remove trailing Z, +HH:MM, -HH:MM, +HHMM, -HHMM
+  return dt.replace(/[Zz]$/, "").replace(/[+-]\d{2}:?\d{2}$/, "");
+}
+
 export async function createCalendarEvent(
   input: CalendarEventCreate
 ): Promise<CalendarEventInfo> {
   const tz = input.timezone || "America/Los_Angeles";
+  const startClean = stripTzOffset(input.start);
+  const endClean = stripTzOffset(input.end);
   const payload: Record<string, unknown> = {
     subject: input.subject,
-    start: { dateTime: input.start, timeZone: tz },
-    end: { dateTime: input.end, timeZone: tz },
+    start: { dateTime: startClean, timeZone: tz },
+    end: { dateTime: endClean, timeZone: tz },
   };
   if (input.body) {
     payload.body = { contentType: "text", content: input.body };
@@ -210,10 +223,10 @@ export async function updateCalendarEvent(
   const payload: Record<string, unknown> = {};
   if (patch.subject !== undefined) payload.subject = patch.subject;
   if (patch.start !== undefined) {
-    payload.start = { dateTime: patch.start, timeZone: tz };
+    payload.start = { dateTime: stripTzOffset(patch.start), timeZone: tz };
   }
   if (patch.end !== undefined) {
-    payload.end = { dateTime: patch.end, timeZone: tz };
+    payload.end = { dateTime: stripTzOffset(patch.end), timeZone: tz };
   }
   if (patch.location !== undefined) {
     payload.location = { displayName: patch.location };

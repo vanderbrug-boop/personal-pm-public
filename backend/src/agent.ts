@@ -513,8 +513,8 @@ const CHAT_TOOLS: ToolUnion[] = [
       type: "object" as const,
       properties: {
         subject: { type: "string" },
-        start: { type: "string", description: "ISO 8601 datetime, e.g. 2026-04-14T10:00:00" },
-        end: { type: "string", description: "ISO 8601 datetime" },
+        start: { type: "string", description: "Local datetime WITHOUT timezone suffix, e.g. 2026-04-14T10:00:00. Do NOT append Z or any offset — the timezone field handles that. All times are Pacific Time." },
+        end: { type: "string", description: "Local datetime WITHOUT timezone suffix, e.g. 2026-04-14T11:00:00. Same rules as start." },
         timezone: { type: "string", description: "IANA zone, default America/Los_Angeles" },
         attendees: { type: "array", items: { type: "string" }, description: "Attendee email addresses" },
         location: { type: "string" },
