@@ -122,6 +122,18 @@ export function getTomorrowBoundsPT(): { start: string; end: string } {
 }
 
 /**
+ * Get start and end of an arbitrary date in Pacific Time, as ISO strings (UTC).
+ * E.g. getDayBoundsPT("2026-04-16") returns UTC boundaries for April 16 PT.
+ */
+export function getDayBoundsPT(dateStr: string): { start: string; end: string } {
+  const startLocal = new Date(`${dateStr}T00:00:00`);
+  const endLocal = new Date(`${dateStr}T23:59:59.999`);
+  const startUTC = localPTtoUTC(startLocal, dateStr, "00:00:00");
+  const endUTC = localPTtoUTC(endLocal, dateStr, "23:59:59.999");
+  return { start: startUTC, end: endUTC };
+}
+
+/**
  * Get the current hour in Pacific Time (0-23).
  */
 export function getCurrentHourPT(): number {

@@ -188,11 +188,14 @@ export async function createCalendarEvent(
     payload.isOnlineMeeting = true;
     payload.onlineMeetingProvider = "teamsForBusiness";
   }
+  console.log(`[ms-actions] createCalendarEvent: subject="${input.subject}" start="${input.start}" end="${input.end}" tz="${tz}"`);
+  console.log(`[ms-actions] createCalendarEvent payload:`, JSON.stringify(payload));
   const ev = (await graphRequest(
     "POST",
     "/me/events",
     payload
   )) as CalendarEventInfo;
+  console.log(`[ms-actions] createCalendarEvent result: id=${ev?.id} webLink=${ev?.webLink}`);
   return ev;
 }
 

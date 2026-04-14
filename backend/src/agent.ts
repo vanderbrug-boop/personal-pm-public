@@ -9,7 +9,7 @@ import { searchDriveItems, getDriveItemContent } from "./integrations/ms-sharepo
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getClassificationGuidance } from "./services/behavioral-patterns.js";
-import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
+import { getTodayPT, getTodayBoundsPT, getDayBoundsPT, formatTimePT } from "./timezone.js";
 
 const EXTRACTION_SYSTEM_PROMPT = `You are a task extraction assistant for Marcel, a biotech executive and creative project leader. Your job is to read raw text (from Slack messages, emails, meeting notes, or free-form input) and identify action items that Marcel needs to act on.
 
@@ -159,6 +159,7 @@ When Marcel asks you to do something:
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
 - You can WRITE email via draft_email_reply / send_email_reply / draft_new_email / send_new_email. Default to DRAFTS unless Marcel explicitly says "send" — drafting is safer because he can review in Outlook before dispatch. When he says "reply to Vivek saying X", draft it. When he says "send Vivek a note that says X" or "just send it", send it. For replies you need the Graph message_id — search_email returns it.
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
+- **IMPORTANT: Before creating or suggesting calendar events for any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for that date.** The context only includes today's calendar. Never assume you know what's on a future date — always check first. This prevents double-booking and hallucinating non-existent meetings.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
 
 When Marcel asks about his tasks or priorities:
@@ -553,6 +554,18 @@ const CHAT_TOOLS: ToolUnion[] = [
         comment: { type: "string", description: "Optional note to attendees (organizer only)" },
       },
       required: ["event_id"],
+    },
+  },
+  {
+    name: "get_calendar_for_date",
+    description:
+      "Fetch Marcel's calendar events for a specific date from Outlook. MUST be called before creating events on any date other than today, to avoid double-booking. Returns all events for that day with times and titles.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        date: { type: "string", description: "ISO date string, e.g. 2026-04-16" },
+      },
+      required: ["date"],
     },
   },
   {
@@ -1255,6 +1268,45 @@ async function executeToolCall(
         console.error("Chat agent: cancel_calendar_event failed:", err);
         return JSON.stringify({
           error: `Cancel event failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_calendar_for_date": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { syncWorkCalendarForDate } = await import(
+          "./integrations/microsoft-graph.js"
+        );
+        const dateStr = toolInput.date as string;
+        console.log(`Chat agent: fetching calendar for ${dateStr}`);
+        // Sync from Graph into local DB, then read back
+        await syncWorkCalendarForDate(dateStr);
+        // Also fetch Google calendar events for this date if available
+        const { start: dayStart, end: dayEnd } = getDayBoundsPT(dateStr);
+        const events = db
+          .prepare(
+            "SELECT title, start_time, end_time, calendar_name, category, ms_event_id, provider FROM calendar_events WHERE start_time >= ? AND start_time < ? ORDER BY start_time"
+          )
+          .all(dayStart, dayEnd) as CalendarRow[];
+        if (events.length === 0) {
+          return JSON.stringify({ ok: true, date: dateStr, events: [], message: "No events on this date." });
+        }
+        const formatted = events.map((e) => ({
+          title: e.title,
+          start: formatTimePT(e.start_time),
+          end: formatTimePT(e.end_time),
+          calendar: e.calendar_name || e.category,
+          ms_event_id: e.ms_event_id || undefined,
+          provider: e.provider,
+        }));
+        return JSON.stringify({ ok: true, date: dateStr, events: formatted });
+      } catch (err) {
+        console.error("Chat agent: get_calendar_for_date failed:", err);
+        return JSON.stringify({
+          error: `Calendar fetch failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
