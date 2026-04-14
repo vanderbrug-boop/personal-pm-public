@@ -6,7 +6,6 @@ import { isGoogleConnected, syncCalendar, syncCalendarForDate } from "./integrat
 import { isMicrosoftConnected, syncWorkCalendar, syncWorkCalendarForDate, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { getEventAttachments, getMessageAttachments, searchMessages } from "./integrations/ms-attachments.js";
 import { searchDriveItems, getDriveItemContent } from "./integrations/ms-sharepoint.js";
-import { isMicrosoftPublicConnected } from "./integrations/microsoft-graph.js";
 import { isOneNoteConnected, scanOneNoteForTasks } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { getTodayPT, getTodayBoundsPT, formatTimePT } from "./timezone.js";
@@ -736,7 +735,7 @@ async function executeToolCall(
     case "scan_email": {
       const msProvider = preferredMicrosoftProvider();
       if (!msProvider) {
-        return JSON.stringify({ error: "Microsoft/Outlook is not connected. Visit /auth/microsoft or /auth/microsoft-public/start to authorize." });
+        return JSON.stringify({ error: "Microsoft/Outlook is not connected. Visit /auth/microsoft to authorize." });
       }
       try {
         const result = await scanEmails(msProvider);
@@ -1016,10 +1015,10 @@ async function executeToolCall(
     }
 
     case "search_sharepoint": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({
           error:
-            "Microsoft 365 public-client not connected. Visit /auth/microsoft-public/start to authorize with Files.Read.All + Sites.Read.All scopes.",
+            "Microsoft 365 not connected. Visit /auth/microsoft to authorize.",
         });
       }
       const query = toolInput.query as string;
@@ -1054,7 +1053,7 @@ async function executeToolCall(
     }
 
     case "get_drive_item_content": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({
           error:
             "Microsoft 365 public-client not connected. Can't read drive items.",
@@ -1080,7 +1079,7 @@ async function executeToolCall(
     }
 
     case "draft_email_reply": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1108,7 +1107,7 @@ async function executeToolCall(
     }
 
     case "send_email_reply": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1128,7 +1127,7 @@ async function executeToolCall(
     }
 
     case "draft_new_email": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1154,7 +1153,7 @@ async function executeToolCall(
     }
 
     case "send_new_email": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1175,7 +1174,7 @@ async function executeToolCall(
     }
 
     case "create_calendar_event": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1207,7 +1206,7 @@ async function executeToolCall(
     }
 
     case "update_calendar_event": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1238,7 +1237,7 @@ async function executeToolCall(
     }
 
     case "cancel_calendar_event": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {
@@ -1259,7 +1258,7 @@ async function executeToolCall(
     }
 
     case "get_teams_meeting_details": {
-      if (!isMicrosoftConnected() && !isMicrosoftPublicConnected()) {
+      if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
       }
       try {

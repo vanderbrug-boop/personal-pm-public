@@ -1,8 +1,6 @@
 /**
- * SharePoint + OneDrive access via the no-admin-consent public-client path.
- * Requires Files.Read.All + Sites.Read.All scopes. Uses the preferred
- * Microsoft provider (admin-consent `microsoft` first, falling back to
- * the `microsoft_pkce` device-code path).
+ * SharePoint + OneDrive access via Microsoft Graph.
+ * Requires Files.Read.All + Sites.Read.All scopes (admin-consent).
  *
  * Uses Microsoft Graph's unified /search/query endpoint, which hits both
  * the user's OneDrive and any SharePoint sites they can see, ranked by
@@ -175,7 +173,7 @@ export async function getDriveItemContent(
   const meta = (await graphGet(
     `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`,
     undefined,
-    preferredMicrosoftProvider() || "microsoft_pkce"
+    preferredMicrosoftProvider() || "microsoft"
   )) as {
     name?: string;
     size?: number;
@@ -273,7 +271,7 @@ export async function fetchDriveItemByShareUrl(url: string): Promise<{
   const meta = (await graphGet(
     `/shares/${shareId}/driveItem`,
     undefined,
-    preferredMicrosoftProvider() || "microsoft_pkce"
+    preferredMicrosoftProvider() || "microsoft"
   )) as {
     id?: string;
     name?: string;

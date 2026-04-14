@@ -5,13 +5,10 @@ import { getTodayBoundsPT, getTodayPT, ptToUTC } from "../timezone.js";
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
 /**
- * "microsoft"      — AcuraStem Azure AD app registration (requires admin consent).
- *                    Uses MS_CLIENT_ID + MS_CLIENT_SECRET + MS_TENANT_ID.
- * "microsoft_pkce" — No-admin-consent path using a pre-consented public client
- *                    (e.g. Microsoft Graph PowerShell). Device code flow, no secret.
- *                    Uses MS_PUBLIC_CLIENT_ID + MS_PUBLIC_SCOPES.
+ * Microsoft Graph provider. Admin-consent app registration in AcuraStem tenant.
+ * Uses MS_CLIENT_ID + MS_CLIENT_SECRET + MS_TENANT_ID.
  */
-export type MSProvider = "microsoft" | "microsoft_pkce";
+export type MSProvider = "microsoft";
 
 const DEFAULT_SCOPES = "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read User.Read offline_access";
 
@@ -28,17 +25,6 @@ function getConfig() {
   }
 
   return { clientId, clientSecret, tenantId, redirectUri };
-}
-
-function getPublicConfig() {
-  const clientId = process.env.MS_PUBLIC_CLIENT_ID;
-  const scopes = process.env.MS_PUBLIC_SCOPES || DEFAULT_SCOPES;
-  if (!clientId) {
-    throw new Error(
-      "MS_PUBLIC_CLIENT_ID must be set to use the public-client Microsoft flow"
-    );
-  }
-  return { clientId, scopes };
 }
 
 export async function syncWorkCalendarForDate(
@@ -92,22 +78,11 @@ export function isMicrosoftConnected(): boolean {
   return !!row;
 }
 
-export function isMicrosoftPublicConnected(): boolean {
-  const row = db
-    .prepare("SELECT id FROM oauth_tokens WHERE provider = 'microsoft_pkce'")
-    .get();
-  return !!row;
-}
-
 /**
- * Prefers the admin-consent flow (full corporate privileges) when present,
- * otherwise falls back to the public-client device-code flow. Returns null
- * when neither path is authorized.
+ * Returns "microsoft" if connected, null otherwise.
  */
 export function preferredMicrosoftProvider(): MSProvider | null {
-  if (isMicrosoftConnected()) return "microsoft";
-  if (isMicrosoftPublicConnected()) return "microsoft_pkce";
-  return null;
+  return isMicrosoftConnected() ? "microsoft" : null;
 }
 
 export function getAuthUrl(): string {
@@ -191,22 +166,11 @@ export async function handleCallback(code: string): Promise<void> {
   console.log("Microsoft OAuth tokens stored successfully");
 }
 
-export async function getAccessTokenPublic(): Promise<string> {
-  return getAccessToken("microsoft_pkce");
-}
-
 /**
- * Returns an access token from the preferred Microsoft provider (admin
- * consent first, then device-code fallback). Throws if neither is set up.
+ * Returns an access token from the Microsoft provider. Throws if not set up.
  */
 export async function getPreferredAccessToken(): Promise<string> {
-  const provider = preferredMicrosoftProvider();
-  if (!provider) {
-    throw new Error(
-      "No Microsoft provider connected — authorize /auth/microsoft or /auth/microsoft-public/start"
-    );
-  }
-  return getAccessToken(provider);
+  return getAccessToken("microsoft");
 }
 
 async function getAccessToken(provider: MSProvider = "microsoft"): Promise<string> {
@@ -222,11 +186,7 @@ async function getAccessToken(provider: MSProvider = "microsoft"): Promise<strin
     | undefined;
 
   if (!tokenRow) {
-    const hint =
-      provider === "microsoft_pkce"
-        ? "visit /auth/microsoft-public/start to authorize"
-        : "visit /auth/microsoft to authorize";
-    throw new Error(`Microsoft (${provider}) not connected — ${hint}`);
+    throw new Error(`Microsoft not connected — visit /auth/microsoft to authorize`);
   }
 
   // Check if token is expired (with 5 min buffer)
@@ -247,37 +207,18 @@ async function refreshAccessToken(
   tenantId: string | null
 ): Promise<string> {
   if (!refreshToken) {
-    const hint =
-      provider === "microsoft_pkce"
-        ? "re-authorize at /auth/microsoft-public/start"
-        : "re-authorize at /auth/microsoft";
-    throw new Error(`No refresh token — ${hint}`);
+    throw new Error(`No refresh token — re-authorize at /auth/microsoft`);
   }
 
-  let body: URLSearchParams;
-  let tenant: string;
-
-  if (provider === "microsoft_pkce") {
-    const { clientId, scopes } = getPublicConfig();
-    // Public client device code flow uses `common` (or whatever tenant was used at sign-in).
-    tenant = tenantId || "common";
-    body = new URLSearchParams({
-      client_id: clientId,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-      scope: scopes,
-    });
-  } else {
-    const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
-    tenant = tenantId || configTenantId;
-    body = new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-      scope: DEFAULT_SCOPES,
-    });
-  }
+  const { clientId, clientSecret, tenantId: configTenantId } = getConfig();
+  const tenant = tenantId || configTenantId;
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+    scope: DEFAULT_SCOPES,
+  });
 
   const res = await fetch(
     `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
@@ -341,12 +282,7 @@ export async function graphRequest(
   body?: unknown,
   provider?: MSProvider
 ): Promise<any> {
-  const resolved = provider || preferredMicrosoftProvider();
-  if (!resolved) {
-    throw new Error(
-      "No Microsoft provider connected — authorize /auth/microsoft first"
-    );
-  }
+  const resolved = provider || "microsoft";
   const token = await getAccessToken(resolved);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,

@@ -6,7 +6,6 @@ import {
 } from "./ms-text-extract.js";
 import {
   isMicrosoftConnected,
-  isMicrosoftPublicConnected,
 } from "./microsoft-graph.js";
 import { fetchDriveItemByShareUrl } from "./ms-sharepoint.js";
 
@@ -84,7 +83,7 @@ async function processAttachments(
       summary.referenceUrl = att.sourceUrl;
       // Try to fetch the linked SharePoint/OneDrive file via the public-client
       // path (requires Files.Read.All + Sites.Read.All).
-      if (att.sourceUrl && (isMicrosoftConnected() || isMicrosoftPublicConnected())) {
+      if (att.sourceUrl && isMicrosoftConnected()) {
         try {
           const item = await fetchDriveItemByShareUrl(att.sourceUrl);
           if (item.text) {

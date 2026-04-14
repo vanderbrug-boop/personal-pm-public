@@ -374,7 +374,7 @@ app.get("/api/debug/ms-scopes", async (c) => {
     .prepare(
       `SELECT provider, scope, expires_at, updated_at, access_token
        FROM oauth_tokens
-       WHERE provider IN ('microsoft','microsoft_pkce')`
+       WHERE provider = 'microsoft'`
     )
     .all() as Array<{
     provider: string;
