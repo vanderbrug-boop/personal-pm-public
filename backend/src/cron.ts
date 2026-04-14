@@ -18,6 +18,7 @@ import {
 } from "./integrations/onenote.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
+import { generateEveningBriefing } from "./services/evening-briefing.js";
 import { checkUpcomingMeetings } from "./services/meeting-prep.js";
 import { sendPushToAll, logNotification, wasNotificationSent } from "./services/push.js";
 import db from "./db.js";
@@ -210,6 +211,22 @@ export function startCronJobs() {
         }
       } catch (err) {
         console.error("[cron] Morning briefing failed:", err);
+      }
+    },
+    { timezone: "America/Los_Angeles" }
+  );
+
+  // Evening briefing at 4:00 PM PT daily
+  cron.schedule(
+    "0 16 * * *",
+    async () => {
+      try {
+        const result = await generateEveningBriefing();
+        if (result) {
+          console.log(`[cron] Evening briefing generated`);
+        }
+      } catch (err) {
+        console.error("[cron] Evening briefing failed:", err);
       }
     },
     { timezone: "America/Los_Angeles" }

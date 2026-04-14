@@ -12,6 +12,7 @@ import chatRoutes from "./routes/chat.js";
 import { startCronJobs } from "./cron.js";
 import { curateFocusList } from "./services/focus-curator.js";
 import { generateMorningBriefing } from "./services/morning-briefing.js";
+import { generateEveningBriefing } from "./services/evening-briefing.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
 import { getTodayPT } from "./timezone.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
@@ -187,16 +188,20 @@ app.post("/api/briefings/refresh", async (c) => {
   }
 });
 
-// POST /api/briefings/regenerate — force regenerate morning briefing
+// POST /api/briefings/regenerate — force regenerate morning or evening briefing
 app.post("/api/briefings/regenerate", async (c) => {
+  const type = c.req.query("type") || "morning";
   try {
-    const result = await generateMorningBriefing();
-    if (result) {
-      return c.json({ success: true, type: "morning" });
+    if (type === "evening") {
+      const result = await generateEveningBriefing();
+      if (result) return c.json({ success: true, type: "evening" });
+      return c.json({ success: false, reason: "No tasks to brief on" });
     }
+    const result = await generateMorningBriefing();
+    if (result) return c.json({ success: true, type: "morning" });
     return c.json({ success: false, reason: "No tasks to brief on" });
   } catch (err) {
-    console.error("Morning briefing regeneration failed:", err);
+    console.error(`${type} briefing regeneration failed:`, err);
     return c.json({ success: false, error: String(err) }, 500);
   }
 });

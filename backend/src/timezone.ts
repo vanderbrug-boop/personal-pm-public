@@ -94,6 +94,46 @@ function localPTtoUTC(
 }
 
 /**
+ * Get tomorrow's date string (YYYY-MM-DD) in Pacific Time.
+ */
+export function getTomorrowPT(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return tomorrow.toLocaleDateString("en-CA", { timeZone: TZ });
+}
+
+/**
+ * Get the day of week for tomorrow in Pacific Time.
+ */
+export function getTomorrowDayOfWeekPT(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return tomorrow.toLocaleDateString("en-US", { weekday: "long", timeZone: TZ });
+}
+
+/**
+ * Get start and end of "tomorrow" in Pacific Time, as ISO strings (UTC).
+ */
+export function getTomorrowBoundsPT(): { start: string; end: string } {
+  const tomorrowStr = getTomorrowPT();
+  const startLocal = new Date(`${tomorrowStr}T00:00:00`);
+  const endLocal = new Date(`${tomorrowStr}T23:59:59.999`);
+  const startUTC = localPTtoUTC(startLocal, tomorrowStr, "00:00:00");
+  const endUTC = localPTtoUTC(endLocal, tomorrowStr, "23:59:59.999");
+  return { start: startUTC, end: endUTC };
+}
+
+/**
+ * Get the current hour in Pacific Time (0-23).
+ */
+export function getCurrentHourPT(): number {
+  const hourStr = new Date().toLocaleTimeString("en-US", {
+    hour: "numeric",
+    hour12: false,
+    timeZone: TZ,
+  });
+  return parseInt(hourStr, 10);
+}
+
+/**
  * Format an ISO/UTC time string to a human-readable time in PT.
  * E.g. "2026-04-12T17:00:00.000Z" → "10:00 AM"
  */

@@ -71,6 +71,25 @@ export interface ApiMorningBriefing extends ApiBriefing {
   meeting_prep?: ApiMeetingPrep[];
 }
 
+export interface ApiEveningBriefing {
+  id: string;
+  type: "evening";
+  greeting: string;
+  tomorrow_calendar_summary: string | null;
+  tomorrow_prep: Array<{
+    time: string;
+    title: string;
+    prep_note: string;
+  }>;
+  carry_forward: string[];
+  carry_forward_note: string | null;
+  nudge: string | null;
+  tomorrow_event_count: number;
+  tasks_completed_today: number;
+  generated_at: string;
+  acknowledged: boolean;
+}
+
 export interface ApiCalendarEvent {
   id: string;
   google_event_id: string;
@@ -156,6 +175,10 @@ export const api = {
     return request<ApiMorningBriefing | null>("/api/briefings/latest?type=morning");
   },
 
+  getLatestEveningBriefing() {
+    return request<ApiEveningBriefing | null>("/api/briefings/latest?type=evening");
+  },
+
   refreshBriefing(force = false) {
     const qs = force ? "?force=true" : "";
     return request<{ refreshed: boolean }>(`/api/briefings/refresh${qs}`, {
@@ -163,8 +186,8 @@ export const api = {
     });
   },
 
-  regenerateBriefing() {
-    return request<{ success: boolean }>("/api/briefings/regenerate", {
+  regenerateBriefing(type: "morning" | "evening" = "morning") {
+    return request<{ success: boolean }>(`/api/briefings/regenerate?type=${type}`, {
       method: "POST",
     });
   },

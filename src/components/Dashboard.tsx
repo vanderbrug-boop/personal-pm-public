@@ -11,6 +11,7 @@ import { AddTaskButton } from "@/components/AddTaskButton";
 import { DashboardSkeleton } from "@/components/DashboardSkeleton";
 import { NotificationCard } from "@/components/NotificationCard";
 import { MorningBriefingCard } from "@/components/MorningBriefingCard";
+import { EveningBriefingCard } from "@/components/EveningBriefingCard";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { useTasks } from "@/hooks/useTasks";
@@ -18,7 +19,7 @@ import { useCalendar } from "@/hooks/useCalendar";
 import { useChat } from "@/hooks/useChat";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { api } from "@/lib/api";
-import type { ApiTask, ApiBriefing, ApiMorningBriefing } from "@/lib/api";
+import type { ApiTask, ApiBriefing, ApiMorningBriefing, ApiEveningBriefing } from "@/lib/api";
 
 export function Dashboard() {
   const {
@@ -50,6 +51,24 @@ export function Dashboard() {
   // AI briefing
   const [briefing, setBriefing] = useState<ApiBriefing | null>(null);
   const [morningBriefing, setMorningBriefing] = useState<ApiMorningBriefing | null>(null);
+  const [eveningBriefing, setEveningBriefing] = useState<ApiEveningBriefing | null>(null);
+
+  // Time-of-day awareness: determine which briefing card to show.
+  // Before 10am PT → morning card. After 4pm PT → evening card. In between → neither.
+  const getPTHour = () => {
+    const ptTime = new Date().toLocaleString("en-US", {
+      hour: "numeric",
+      hour12: false,
+      timeZone: "America/Los_Angeles",
+    });
+    return parseInt(ptTime, 10);
+  };
+  const [ptHour, setPtHour] = useState(() => getPTHour());
+  // Re-check the hour every 5 minutes so the card transitions smoothly
+  useEffect(() => {
+    const interval = setInterval(() => setPtHour(getPTHour()), 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Settings panel
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -70,18 +89,30 @@ export function Dashboard() {
       await Promise.all([refresh(), refreshCalendar()]);
       // Refresh briefing cards
       api.getLatestBriefing().then(setBriefing).catch(() => {});
-      // Regenerate morning briefing in background (fixes stale/UTC-cached briefings)
-      api.regenerateBriefing().then(() => {
-        api.getLatestMorningBriefing().then((mb) => {
-          if (mb && !mb.acknowledged) {
-            const today = new Date().toISOString().split("T")[0];
-            const generatedDate = mb.generated_at?.split("T")[0];
-            if (generatedDate === today) {
-              setMorningBriefing(mb);
+      // Regenerate the appropriate briefing based on time of day
+      const currentHour = getPTHour();
+      setPtHour(currentHour);
+      if (currentHour < 10) {
+        api.regenerateBriefing("morning").then(() => {
+          api.getLatestMorningBriefing().then((mb) => {
+            if (mb && !mb.acknowledged) {
+              const today = new Date().toISOString().split("T")[0];
+              const generatedDate = mb.generated_at?.split("T")[0];
+              if (generatedDate === today) setMorningBriefing(mb);
             }
-          }
+          }).catch(() => {});
         }).catch(() => {});
-      }).catch(() => {});
+      } else if (currentHour >= 16) {
+        api.regenerateBriefing("evening").then(() => {
+          api.getLatestEveningBriefing().then((eb) => {
+            if (eb && !eb.acknowledged) {
+              const today = new Date().toISOString().split("T")[0];
+              const generatedDate = eb.generated_at?.split("T")[0];
+              if (generatedDate === today) setEveningBriefing(eb);
+            }
+          }).catch(() => {});
+        }).catch(() => {});
+      }
     } finally {
       setRefreshing(false);
     }
@@ -127,22 +158,44 @@ export function Dashboard() {
   } | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fetch briefing, morning briefing, and snoozed count on mount and when tasks change
+  // Fetch briefing, morning/evening briefing, and snoozed count on mount and when tasks change
   useEffect(() => {
     api.getLatestBriefing().then(setBriefing).catch(() => {});
-    api
-      .getLatestMorningBriefing()
-      .then((mb) => {
-        // Only show morning briefing if generated today and not acknowledged
-        if (mb && !mb.acknowledged) {
-          const today = new Date().toISOString().split("T")[0];
-          const generatedDate = mb.generated_at?.split("T")[0];
-          if (generatedDate === today) {
-            setMorningBriefing(mb);
+    const today = new Date().toISOString().split("T")[0];
+
+    // Morning briefing: only show if before 10am PT, generated today, not acknowledged
+    if (ptHour < 10) {
+      api
+        .getLatestMorningBriefing()
+        .then((mb) => {
+          if (mb && !mb.acknowledged) {
+            const generatedDate = mb.generated_at?.split("T")[0];
+            if (generatedDate === today) {
+              setMorningBriefing(mb);
+            }
           }
-        }
-      })
-      .catch(() => {});
+        })
+        .catch(() => {});
+    } else {
+      setMorningBriefing(null);
+    }
+
+    // Evening briefing: only show after 4pm PT, generated today, not acknowledged
+    if (ptHour >= 16) {
+      api
+        .getLatestEveningBriefing()
+        .then((eb) => {
+          if (eb && !eb.acknowledged) {
+            const generatedDate = eb.generated_at?.split("T")[0];
+            if (generatedDate === today) {
+              setEveningBriefing(eb);
+            }
+          }
+        })
+        .catch(() => {});
+    } else {
+      setEveningBriefing(null);
+    }
     api
       .getSnoozedTasks()
       .then((t) => {
@@ -258,6 +311,12 @@ export function Dashboard() {
     setMorningBriefing(null);
   }, [morningBriefing]);
 
+  const handleAcknowledgeEveningBriefing = useCallback(async () => {
+    if (!eveningBriefing) return;
+    await api.acknowledgeBriefing(eveningBriefing.id);
+    setEveningBriefing(null);
+  }, [eveningBriefing]);
+
   if (loading) {
     return <DashboardSkeleton />;
   }
@@ -301,10 +360,16 @@ export function Dashboard() {
         onEnable={pushNotifications.subscribe}
         onDismiss={pushNotifications.dismiss}
       />
-      {morningBriefing && (
+      {morningBriefing && ptHour < 10 && (
         <MorningBriefingCard
           briefing={morningBriefing}
           onAcknowledge={handleAcknowledgeMorningBriefing}
+        />
+      )}
+      {eveningBriefing && ptHour >= 16 && (
+        <EveningBriefingCard
+          briefing={eveningBriefing}
+          onAcknowledge={handleAcknowledgeEveningBriefing}
         />
       )}
       <ChatPromptBar onTap={() => openChat()} />
