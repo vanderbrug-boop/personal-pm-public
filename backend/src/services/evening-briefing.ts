@@ -8,6 +8,8 @@ import {
   getTodayBoundsPT,
   formatTimePT,
 } from "../timezone.js";
+import { isGoogleConnected, syncCalendarForDate } from "../integrations/google-calendar.js";
+import { isMicrosoftConnected, syncWorkCalendarForDate } from "../integrations/microsoft-graph.js";
 
 const EVENING_SYSTEM_PROMPT = `You are Marcel's AI personal project manager. Your job is to generate his evening briefing — a concise, personal end-of-day digest that helps him wrap up and prepare for tomorrow.
 
@@ -94,6 +96,22 @@ export async function generateEveningBriefing(): Promise<EveningBriefingContent 
   const today = getTodayPT();
   const tomorrow = getTomorrowPT();
   const tomorrowDay = getTomorrowDayOfWeekPT();
+
+  // 0. Sync tomorrow's calendar from both providers so the DB has fresh data.
+  // The regular cron only syncs today's events — tomorrow's events won't exist
+  // in the DB unless we explicitly fetch them here.
+  try {
+    const syncPromises: Promise<unknown>[] = [];
+    if (isGoogleConnected()) syncPromises.push(syncCalendarForDate(tomorrow));
+    if (isMicrosoftConnected()) syncPromises.push(syncWorkCalendarForDate(tomorrow));
+    if (syncPromises.length > 0) {
+      await Promise.all(syncPromises);
+      console.log(`[evening-briefing] Synced tomorrow's calendar (${tomorrow})`);
+    }
+  } catch (err) {
+    console.error("[evening-briefing] Tomorrow calendar sync failed:", err);
+    // Continue anyway — we'll just have whatever was already in the DB
+  }
 
   // 1. Open tasks
   const openTasks = db
