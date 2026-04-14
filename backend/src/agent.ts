@@ -157,7 +157,7 @@ When Marcel asks you to do something:
 - You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
 - You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments.
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
-- You can WRITE email via draft_email_reply / send_email_reply / draft_new_email / send_new_email. Default to DRAFTS unless Marcel explicitly says "send" — drafting is safer because he can review in Outlook before dispatch. When he says "reply to Vivek saying X", draft it. When he says "send Vivek a note that says X" or "just send it", send it. For replies you need the Graph message_id — search_email returns it.
+- You can DRAFT email via draft_email_reply and draft_new_email. These always save to Marcel's Drafts folder — he reviews and sends from Outlook himself. You cannot send email directly. When Marcel says "reply to Vivek saying X" or "send Vivek a note", draft it and tell him it's in his Drafts. For replies you need the Graph message_id — search_email returns it.
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
 - **IMPORTANT: Before creating or suggesting calendar events for any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for that date.** The context only includes today's calendar. Never assume you know what's on a future date — always check first. This prevents double-booking and hallucinating non-existent meetings.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
@@ -462,38 +462,9 @@ const CHAT_TOOLS: ToolUnion[] = [
     },
   },
   {
-    name: "send_email_reply",
-    description:
-      "SEND a reply to an email immediately. Only use when Marcel explicitly says 'send', 'reply', or clearly wants the email dispatched now. When in doubt, use draft_email_reply instead and let Marcel send it from Outlook.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        message_id: { type: "string", description: "Graph message ID of the email to reply to" },
-        body: { type: "string", description: "The reply text (Graph quotes the original automatically)" },
-        reply_all: { type: "boolean", description: "Default false. If true, replies to everyone on the thread." },
-      },
-      required: ["message_id", "body"],
-    },
-  },
-  {
     name: "draft_new_email",
     description:
       "Create a DRAFT of a brand-new email (not a reply). Use for composing a message that Marcel wants to review before sending.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        to: { type: "array", items: { type: "string" }, description: "Recipient email addresses" },
-        subject: { type: "string" },
-        body: { type: "string" },
-        cc: { type: "array", items: { type: "string" } },
-      },
-      required: ["to", "subject", "body"],
-    },
-  },
-  {
-    name: "send_new_email",
-    description:
-      "SEND a brand-new email immediately. Only use when Marcel clearly says 'send' or wants the mail dispatched. Otherwise prefer draft_new_email.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -1121,26 +1092,6 @@ async function executeToolCall(
       }
     }
 
-    case "send_email_reply": {
-      if (!isMicrosoftConnected()) {
-        return JSON.stringify({ error: "Microsoft 365 not connected." });
-      }
-      try {
-        const { sendEmailReply } = await import("./integrations/ms-actions.js");
-        await sendEmailReply(
-          toolInput.message_id as string,
-          toolInput.body as string,
-          { replyAll: toolInput.reply_all as boolean | undefined }
-        );
-        return JSON.stringify({ ok: true, sent: true });
-      } catch (err) {
-        console.error("Chat agent: send_email_reply failed:", err);
-        return JSON.stringify({
-          error: `Send reply failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      }
-    }
-
     case "draft_new_email": {
       if (!isMicrosoftConnected()) {
         return JSON.stringify({ error: "Microsoft 365 not connected." });
@@ -1163,27 +1114,6 @@ async function executeToolCall(
         console.error("Chat agent: draft_new_email failed:", err);
         return JSON.stringify({
           error: `Draft failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      }
-    }
-
-    case "send_new_email": {
-      if (!isMicrosoftConnected()) {
-        return JSON.stringify({ error: "Microsoft 365 not connected." });
-      }
-      try {
-        const { sendNewEmail } = await import("./integrations/ms-actions.js");
-        await sendNewEmail(
-          toolInput.to as string[],
-          toolInput.subject as string,
-          toolInput.body as string,
-          { cc: toolInput.cc as string[] | undefined }
-        );
-        return JSON.stringify({ ok: true, sent: true });
-      } catch (err) {
-        console.error("Chat agent: send_new_email failed:", err);
-        return JSON.stringify({
-          error: `Send failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
