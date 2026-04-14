@@ -9,20 +9,16 @@ interface ChatInputProps {
   prefillMessage?: string;
 }
 
-// Web Speech API types (vendor-prefixed in Safari)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SpeechRecognitionInstance = any;
 
-interface SpeechResultEvent {
-  results: { [index: number]: { [index: number]: { transcript: string }; isFinal: boolean; length: number }; length: number };
-  resultIndex: number;
-}
-
-function getSpeechRecognition(): (new () => SpeechRecognitionInstance) | null {
+function createRecognition(): SpeechRecognitionInstance | null {
   if (typeof window === "undefined") return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const W = window as any;
-  return W.SpeechRecognition || W.webkitSpeechRecognition || null;
+  const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
+  if (!Ctor) return null;
+  return new Ctor();
 }
 
 export function ChatInput({
@@ -36,14 +32,15 @@ export function ChatInput({
   const [speechSupported, setSpeechSupported] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  // Track accumulated text so we can append speech results
+  const textBeforeRef = useRef("");
+  // Safety timeout — force-stop after 30s if onend never fires
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Check for speech recognition support on mount
   useEffect(() => {
-    setSpeechSupported(getSpeechRecognition() !== null);
+    setSpeechSupported(createRecognition() !== null);
   }, []);
 
-  // Auto-focus when requested (e.g. when chat panel opens from prompt bar)
-  // Select all text if prefilled so typing immediately replaces it
   useEffect(() => {
     if (autoFocus && inputRef.current) {
       const timer = setTimeout(() => {
@@ -56,24 +53,41 @@ export function ChatInput({
     }
   }, [autoFocus, prefillMessage]);
 
-  // Prefill message when provided
   useEffect(() => {
     if (prefillMessage) {
       setValue(prefillMessage);
     }
   }, [prefillMessage]);
 
-  // Clean up recognition on unmount
+  // Clean up on unmount
   useEffect(() => {
     return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.abort();
-        recognitionRef.current = null;
-      }
+      stopListening();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function stopListening() {
+    if (safetyTimerRef.current) {
+      clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    setListening(false);
+  }
+
   function handleSend() {
+    // Stop any active recognition first
+    if (recognitionRef.current) {
+      stopListening();
+    }
     const trimmed = value.trim();
     if (!trimmed || disabled) return;
     onSend(trimmed);
@@ -81,59 +95,72 @@ export function ChatInput({
   }
 
   const toggleListening = useCallback(() => {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
+    // If already listening, stop
+    if (listening || recognitionRef.current) {
+      stopListening();
       return;
     }
 
-    const SpeechRecognitionCtor = getSpeechRecognition();
-    if (!SpeechRecognitionCtor) return;
+    const recognition = createRecognition();
+    if (!recognition) return;
 
-    const recognition = new SpeechRecognitionCtor();
+    // iOS Safari PWA: continuous=false, interimResults=false is most reliable
     recognition.continuous = false;
-    recognition.interimResults = true;
+    recognition.interimResults = false;
     recognition.lang = "en-US";
 
-    // Track the text that was in the input before we started listening,
-    // so interim results append to it rather than replacing it
-    const textBefore = value;
+    textBeforeRef.current = value;
 
-    recognition.onresult = (event: SpeechResultEvent) => {
-      let interim = "";
-      let final = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          final += transcript;
-        } else {
-          interim += transcript;
-        }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onresult = (event: any) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
       }
-
-      if (final) {
-        const separator = textBefore.length > 0 && !textBefore.endsWith(" ") ? " " : "";
-        setValue(textBefore + separator + final);
-      } else if (interim) {
-        const separator = textBefore.length > 0 && !textBefore.endsWith(" ") ? " " : "";
-        setValue(textBefore + separator + interim);
+      if (transcript) {
+        const before = textBeforeRef.current;
+        const separator = before.length > 0 && !before.endsWith(" ") ? " " : "";
+        setValue(before + separator + transcript);
       }
     };
 
     recognition.onend = () => {
-      setListening(false);
-      recognitionRef.current = null;
+      stopListening();
       inputRef.current?.focus();
     };
 
-    recognition.onerror = (event: Event & { error?: string }) => {
-      console.warn("[speech] Recognition error:", event.error);
-      setListening(false);
-      recognitionRef.current = null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onerror = (event: any) => {
+      console.warn("[speech] error:", event?.error || event);
+      stopListening();
+    };
+
+    recognition.onspeechend = () => {
+      // Safari sometimes needs an explicit stop after speech ends
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-    setListening(true);
+
+    try {
+      recognition.start();
+      setListening(true);
+
+      // Safety timeout: force-stop after 30 seconds
+      safetyTimerRef.current = setTimeout(() => {
+        console.warn("[speech] Safety timeout — stopping recognition");
+        stopListening();
+      }, 30_000);
+    } catch (err) {
+      console.warn("[speech] Failed to start:", err);
+      recognitionRef.current = null;
+      setListening(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listening, value]);
 
   const hasText = value.trim().length > 0;
@@ -196,8 +223,8 @@ export function ChatInput({
         )}
       </div>
 
-      {/* Mic button — shown when speech is supported and no text typed */}
-      {speechSupported && !hasText && !disabled && (
+      {/* Mic button — always visible when listening (even if text exists) */}
+      {speechSupported && (listening || !hasText) && !disabled && (
         <button
           onClick={toggleListening}
           className="shrink-0 rounded-full flex items-center justify-center transition-all"
@@ -210,25 +237,33 @@ export function ChatInput({
           }}
           aria-label={listening ? "Stop listening" : "Voice input"}
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <rect x="9" y="2" width="6" height="11" rx="3" />
-            <path d="M5 10a7 7 0 0 0 14 0" />
-            <line x1="12" y1="19" x2="12" y2="22" />
-          </svg>
+          {listening ? (
+            // Stop icon (square) when listening
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="4" y="4" width="16" height="16" rx="2" />
+            </svg>
+          ) : (
+            // Mic icon when idle
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="9" y="2" width="6" height="11" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <line x1="12" y1="19" x2="12" y2="22" />
+            </svg>
+          )}
         </button>
       )}
 
-      {/* Send button — shown when there's text (or mic not supported) */}
-      {(hasText || !speechSupported || disabled) && (
+      {/* Send button — shown when there's text and not listening, or mic not supported */}
+      {(hasText || !speechSupported || disabled) && !listening && (
         <button
           onClick={handleSend}
           disabled={!hasText || disabled}
