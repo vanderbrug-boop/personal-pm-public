@@ -175,6 +175,7 @@ When Marcel asks you to do something:
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
 - **IMPORTANT: Before creating, SUGGESTING, or REFERENCING events on any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for THAT specific date.** The context only includes today's calendar. This applies when proposing availability windows ("between Min 1:1 and SYF2"), checking conflicts, or confirming slots — don't name any specific meeting on a future date unless you just fetched that date's calendar. Fetch once per date you mention. Recurring meetings like weekly 1:1s do NOT automatically repeat — you MUST fetch each specific target date.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
+- You can read **Teams meeting transcripts** via get_meeting_transcript and **Copilot AI summaries** via get_meeting_ai_summary. When Marcel asks "summarize the [meeting name]", "what did we decide in X?", "what action items came out of Y?", or "access the transcript for Z": start with get_meeting_ai_summary (Copilot's own output — concise notes + action items). If it returns insightCount 0 (Copilot wasn't enabled), fall back to get_meeting_transcript and write your own summary. event_id is the ms_event_id from calendar context. Transcripts require transcription to have been on during the call.
 
 When Marcel asks about his tasks or priorities:
 - Reference specific tasks by name, with their age and priority
@@ -582,7 +583,31 @@ const CHAT_TOOLS: ToolUnion[] = [
   {
     name: "get_teams_meeting_details",
     description:
-      "Fetch Teams online-meeting metadata for a calendar event (participants, chat thread id, join URL). Use when Marcel asks about Teams meeting logistics or wants chat/transcript context for an upcoming/past meeting.",
+      "Fetch Teams online-meeting metadata for a calendar event (participants, chat thread id, join URL). Use when Marcel asks about Teams meeting logistics.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph calendar event id (ms_event_id)" },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
+    name: "get_meeting_transcript",
+    description:
+      "Fetch the full transcript of a Teams meeting as plain text (speaker-attributed dialogue). Use when Marcel asks 'what was said in X?', 'summarize the meeting', 'what did we decide?', or wants to extract action items / quotes from a past call. Requires transcription was enabled during the meeting. event_id is the ms_event_id from calendar context.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph calendar event id (ms_event_id)" },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
+    name: "get_meeting_ai_summary",
+    description:
+      "Fetch Copilot-generated AI insights for a Teams meeting: meeting notes, action items, and mentions of Marcel. This is Microsoft's own AI output; much more concise than the raw transcript. Use first when Marcel asks for a meeting summary — fall back to get_meeting_transcript if no insights exist (Copilot wasn't enabled).",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -1363,6 +1388,52 @@ async function executeToolCall(
         console.error("Chat agent: get_teams_meeting_details failed:", err);
         return JSON.stringify({
           error: `Teams lookup failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_meeting_transcript": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { getMeetingTranscript } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const result = await getMeetingTranscript(
+          toolInput.event_id as string
+        );
+        console.log(
+          `Chat agent: transcript for "${result.meetingSubject || result.meetingId}" → ${result.transcriptCount} transcript(s), ${result.content.length} chars`
+        );
+        return JSON.stringify({ ok: true, ...result });
+      } catch (err) {
+        console.error("Chat agent: get_meeting_transcript failed:", err);
+        return JSON.stringify({
+          error: `Transcript fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_meeting_ai_summary": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { getMeetingAiInsights } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const result = await getMeetingAiInsights(
+          toolInput.event_id as string
+        );
+        console.log(
+          `Chat agent: AI insights for "${result.meetingSubject || result.meetingId}" → ${result.insightCount} insight(s)`
+        );
+        return JSON.stringify({ ok: true, ...result });
+      } catch (err) {
+        console.error("Chat agent: get_meeting_ai_summary failed:", err);
+        return JSON.stringify({
+          error: `AI insights fetch failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }

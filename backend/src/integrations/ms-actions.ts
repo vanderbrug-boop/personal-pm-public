@@ -357,3 +357,157 @@ export async function getOnlineMeetingForEvent(
   if (!joinUrl) return null;
   return getOnlineMeetingByJoinUrl(joinUrl);
 }
+
+// ---------- Transcripts & Copilot AI insights ----------
+
+/**
+ * Strip VTT timing/metadata and return just the dialogue. VTT format:
+ *
+ *   WEBVTT
+ *
+ *   00:00:01.000 --> 00:00:04.000
+ *   <v Alice>Hello everyone</v>
+ *
+ * We want "Alice: Hello everyone" one line per utterance.
+ */
+function vttToPlainText(vtt: string): string {
+  const lines = vtt.split(/\r?\n/);
+  const out: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line === "WEBVTT") continue;
+    // Skip timing lines: "00:00:01.000 --> 00:00:04.000"
+    if (/^\d{2}:\d{2}:\d{2}[.,]\d{3}\s*-->/.test(line)) continue;
+    // Skip cue identifiers (plain integers or uuid-like)
+    if (/^[0-9a-f-]{6,}$/i.test(line) && !line.includes(" ")) continue;
+    if (/^\d+$/.test(line)) continue;
+    // Convert <v Speaker>text</v> → "Speaker: text"
+    const speakerMatch = line.match(/^<v\s+([^>]+)>(.*?)<\/v>$/);
+    if (speakerMatch) {
+      out.push(`${speakerMatch[1]}: ${speakerMatch[2]}`);
+    } else {
+      // Strip any other tags, keep plain text
+      out.push(line.replace(/<[^>]+>/g, ""));
+    }
+  }
+  return out.join("\n");
+}
+
+export interface MeetingTranscriptResult {
+  meetingId: string;
+  meetingSubject?: string;
+  transcriptCount: number;
+  content: string; // plain text, concatenated if multiple transcripts
+  note?: string;
+}
+
+/**
+ * Fetch the transcript(s) for a Teams meeting, given a calendar event ID.
+ * Resolves event → onlineMeeting → transcripts → VTT content → plain text.
+ * Requires OnlineMeetingTranscript.Read.All.
+ */
+export async function getMeetingTranscript(
+  eventId: string
+): Promise<MeetingTranscriptResult> {
+  const meeting = await getOnlineMeetingForEvent(eventId);
+  if (!meeting?.id) {
+    return {
+      meetingId: "",
+      transcriptCount: 0,
+      content: "",
+      note: "Event has no Teams meeting, or the meeting lookup returned nothing. Only meetings you organized or attended as a registered participant expose transcripts.",
+    };
+  }
+  const listData = await graphRequest(
+    "GET",
+    `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`
+  );
+  const transcripts: Array<{ id: string }> = listData?.value || [];
+  if (transcripts.length === 0) {
+    return {
+      meetingId: meeting.id,
+      meetingSubject: meeting.subject,
+      transcriptCount: 0,
+      content: "",
+      note: "No transcripts exist for this meeting. Transcription must be enabled during the call for a transcript to be created.",
+    };
+  }
+  const chunks: string[] = [];
+  for (const t of transcripts) {
+    const vtt = (await graphRequest(
+      "GET",
+      `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(t.id)}/content?$format=text/vtt`
+    )) as string;
+    if (typeof vtt === "string") {
+      chunks.push(vttToPlainText(vtt));
+    }
+  }
+  let content = chunks.join("\n\n--- next transcript ---\n\n");
+  const MAX_CHARS = 80_000;
+  if (content.length > MAX_CHARS) {
+    content = content.slice(0, MAX_CHARS) + `\n\n[...truncated from ${content.length} chars]`;
+  }
+  return {
+    meetingId: meeting.id,
+    meetingSubject: meeting.subject,
+    transcriptCount: transcripts.length,
+    content,
+  };
+}
+
+export interface MeetingAiInsightsResult {
+  meetingId: string;
+  meetingSubject?: string;
+  insightCount: number;
+  insights: Array<{
+    id: string;
+    callId?: string;
+    viewPoint?: unknown;
+    meetingNotes?: Array<{ title?: string; text?: string; subpoints?: unknown }>;
+    actionItems?: Array<{ title?: string; text?: string; assignee?: unknown }>;
+    mentionEvents?: unknown;
+    createdDateTime?: string;
+  }>;
+  note?: string;
+}
+
+/**
+ * Fetch Copilot AI insights (meeting notes, action items, mentions) for
+ * a Teams meeting. Only present for meetings where Copilot was enabled
+ * during the call AND the user has a Copilot license.
+ * Requires OnlineMeetingAiInsight.Read.All.
+ */
+export async function getMeetingAiInsights(
+  eventId: string
+): Promise<MeetingAiInsightsResult> {
+  const meeting = await getOnlineMeetingForEvent(eventId);
+  if (!meeting?.id) {
+    return {
+      meetingId: "",
+      insightCount: 0,
+      insights: [],
+      note: "Event has no Teams meeting or lookup failed.",
+    };
+  }
+  const data = await graphRequest(
+    "GET",
+    `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/aiInsights`
+  );
+  const insights = data?.value || [];
+  if (insights.length === 0) {
+    return {
+      meetingId: meeting.id,
+      meetingSubject: meeting.subject,
+      insightCount: 0,
+      insights: [],
+      note: "No Copilot AI insights exist for this meeting. Copilot must have been enabled during the call.",
+    };
+  }
+  return {
+    meetingId: meeting.id,
+    meetingSubject: meeting.subject,
+    insightCount: insights.length,
+    insights,
+  };
+}

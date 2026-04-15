@@ -90,7 +90,7 @@ export function preferredMicrosoftProvider(): MSProvider | null {
 
 export function getAuthUrl(): string {
   const { clientId, tenantId, redirectUri } = getConfig();
-  const scopes = "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read User.Read offline_access";
+  const scopes = "Mail.ReadWrite Calendars.ReadWrite Files.Read.All Sites.Read.All OnlineMeetings.Read OnlineMeetingTranscript.Read.All OnlineMeetingAiInsight.Read.All User.Read offline_access";
 
   const params = new URLSearchParams({
     client_id: clientId,
