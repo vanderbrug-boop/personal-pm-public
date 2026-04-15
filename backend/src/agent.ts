@@ -167,7 +167,8 @@ When Marcel asks you to do something:
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
 - You can DRAFT email via draft_email_reply and draft_new_email. These save to the connected Microsoft 365 Outlook mailbox's Drafts folder. You cannot send directly.
   - **NEVER claim you drafted an email unless the draft_email_reply or draft_new_email tool was actually called in this turn AND returned ok: true with a draft_id.** Writing "I drafted a reply..." without an actual tool call is a hallucination — Marcel will open Drafts and find nothing.
-  - **You MUST include the web_link from the tool result as a clickable markdown link in your response**, e.g. "[Open draft in Outlook](<web_link>)". If you don't have a web_link, you didn't actually draft anything.
+  - **ALWAYS include a short clickable markdown link to the draft.** Use the tool's \`deep_link\` (ms-outlook://...) as the URL — on iOS/Android this opens the Outlook app directly. Format: \`[📝 Open draft in Outlook](<deep_link>)\`. Fall back to web_link only if deep_link is missing.
+  - NEVER paste the raw URL — it's long and breaks the chat bubble. Always wrap it in markdown \`[label](url)\` syntax.
   - Also mention the recipient(s) so Marcel can confirm.
   - If Marcel asks "did my draft go through?" or "what drafts do I have?", call list_recent_drafts to verify — don't guess.
   - For replies, pass the Graph message_id from search_email.
@@ -1162,15 +1163,21 @@ async function executeToolCall(
           .map((r) => r.emailAddress?.address)
           .filter(Boolean)
           .join(", ");
+        // ms-outlook:// deep link opens the Outlook app on iOS/Android if
+        // installed; falls through to web on desktop / if app missing.
+        const deepLink = draft.id
+          ? `ms-outlook://emails/open?ItemID=${encodeURIComponent(draft.id)}`
+          : undefined;
         return JSON.stringify({
           ok: true,
           draft_id: draft.id,
           web_link: draft.webLink,
+          deep_link: deepLink,
           subject: draft.subject,
           to: toList,
           is_draft: draft.isDraft,
           parent_folder_id: draft.parentFolderId,
-          note: "Draft saved to the connected Outlook mailbox's Drafts folder. IMPORTANT: include the web_link in your response to Marcel so he can click through to find it — drafts may be in an account different from where the original email was received.",
+          note: "Draft saved to the connected Outlook mailbox's Drafts folder. REQUIRED: in your response to Marcel, include a short clickable markdown link using deep_link (opens Outlook app on mobile) as the primary URL. Format: [Open draft](<deep_link>). Do NOT paste the raw URL — it's long and breaks chat layout.",
         });
       } catch (err) {
         console.error("Chat agent: draft_email_reply failed:", err);
@@ -1192,11 +1199,15 @@ async function executeToolCall(
           toolInput.body as string,
           { cc: toolInput.cc as string[] | undefined }
         );
+        const deepLink = draft.id
+          ? `ms-outlook://emails/open?ItemID=${encodeURIComponent(draft.id)}`
+          : undefined;
         return JSON.stringify({
           ok: true,
           draft_id: draft.id,
           web_link: draft.webLink,
-          note: "Draft saved to the connected Outlook Drafts folder. IMPORTANT: include the web_link in your response to Marcel so he can click through to find it.",
+          deep_link: deepLink,
+          note: "Draft saved to Outlook Drafts. REQUIRED: include a short markdown link [Open draft](<deep_link>) in your response. Use deep_link (ms-outlook://) — it opens the Outlook app on mobile. Do NOT paste the raw URL.",
         });
       } catch (err) {
         console.error("Chat agent: draft_new_email failed:", err);
