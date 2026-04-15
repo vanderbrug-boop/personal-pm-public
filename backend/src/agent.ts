@@ -156,6 +156,7 @@ When Marcel asks you to do something:
 - You can snooze tasks (hide temporarily) or defer them to someday/maybe — use these when Marcel says "not now", "remind me later", "someday", etc.
 - You have web search — use it when Marcel asks about things outside his task/calendar data (sports scores, news, weather, people, companies, etc.)
 - You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments.
+- **search_email returns only a 255-char preview.** If Marcel asks about email content that spans longer than that — scheduling threads with multiple times/timezones/people, nested replies, anything where the preview is cut off mid-sentence — you MUST call get_email_full_body with the message_id to see the complete thread. Never tell Marcel "no critical items found" based on preview alone for a thread that's clearly active.
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
 - You can DRAFT email via draft_email_reply and draft_new_email. These always save to Marcel's Drafts folder — he reviews and sends from Outlook himself. You cannot send email directly. When Marcel says "reply to Vivek saying X" or "send Vivek a note", draft it and tell him it's in his Drafts. For replies you need the Graph message_id — search_email returns it.
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
@@ -378,7 +379,7 @@ const CHAT_TOOLS: ToolUnion[] = [
   {
     name: "search_email",
     description:
-      "Search Marcel's Outlook mailbox by keyword / name / subject. Returns matching messages with their IDs so you can fetch attachments. Use when Marcel asks to find an email or pull a document someone sent.",
+      "Search Marcel's Outlook mailbox by keyword / name / subject. Returns matching messages with their IDs + a 255-char preview. The preview is TRUNCATED — call get_email_full_body with the message_id if you need the complete body (required for long threads, scheduling details, multiple names, etc.).",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -392,6 +393,21 @@ const CHAT_TOOLS: ToolUnion[] = [
         },
       },
       required: ["query"],
+    },
+  },
+  {
+    name: "get_email_full_body",
+    description:
+      "Fetch the COMPLETE body of a specific email by its message_id (from search_email). Use when the 255-char preview isn't enough — e.g., long threads, scheduling conversations with multiple times/names/timezones, nested replies, or anywhere you need to see the full context. HTML emails are auto-converted to plain text.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        message_id: {
+          type: "string",
+          description: "Graph message ID from a search_email result",
+        },
+      },
+      required: ["message_id"],
     },
   },
   {
@@ -963,6 +979,29 @@ async function executeToolCall(
         console.error("Chat agent: search_email failed:", err);
         return JSON.stringify({
           error: `Email search failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "get_email_full_body": {
+      const messageId = toolInput.message_id as string;
+      const msProv = preferredMicrosoftProvider();
+      if (!msProv) {
+        return JSON.stringify({
+          error: "Microsoft not connected. Can't fetch email.",
+        });
+      }
+      try {
+        const { getMessageFullBody } = await import("./integrations/ms-attachments.js");
+        const full = await getMessageFullBody(messageId, msProv);
+        console.log(
+          `Chat agent: fetched full body for "${full.subject}" (${full.body.length} chars)`
+        );
+        return JSON.stringify(full);
+      } catch (err) {
+        console.error("Chat agent: get_email_full_body failed:", err);
+        return JSON.stringify({
+          error: `Fetch full body failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }

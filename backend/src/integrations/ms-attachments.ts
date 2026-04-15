@@ -205,3 +205,81 @@ export async function searchMessages(
     })
   );
 }
+
+export interface MessageFullBody {
+  id: string;
+  subject: string;
+  from: string;
+  to: string;
+  receivedAt: string;
+  webLink: string;
+  body: string;
+  contentType: "text" | "html";
+}
+
+/**
+ * Fetch the FULL body of a specific email by message id. Use this when
+ * bodyPreview (truncated at ~255 chars) isn't enough — e.g., long threads
+ * with scheduling details, multiple people, or nested replies.
+ *
+ * Returns plain text: strips HTML tags if the body is HTML so the agent
+ * doesn't choke on markup.
+ */
+export async function getMessageFullBody(
+  messageId: string,
+  provider: MSProvider = "microsoft"
+): Promise<MessageFullBody> {
+  const url = `/me/messages/${encodeURIComponent(messageId)}?$select=id,subject,from,toRecipients,receivedDateTime,webLink,body`;
+  const msg = await graphGet(url, undefined, provider);
+
+  const rawContent: string = msg?.body?.content || "";
+  const contentType: "text" | "html" =
+    msg?.body?.contentType?.toLowerCase() === "html" ? "html" : "text";
+
+  // Strip HTML → plain text (simple, fast, good enough for Claude)
+  let body = rawContent;
+  if (contentType === "html") {
+    body = rawContent
+      .replace(/<style[\s\S]*?<\/style>/gi, "")
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n\n")
+      .replace(/<\/div>/gi, "\n")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  // Cap at 50K chars to keep Claude context manageable
+  const MAX_BODY_CHARS = 50_000;
+  if (body.length > MAX_BODY_CHARS) {
+    body = body.slice(0, MAX_BODY_CHARS) + `\n\n[...truncated from ${body.length} chars]`;
+  }
+
+  return {
+    id: msg?.id || messageId,
+    subject: msg?.subject || "(no subject)",
+    from:
+      msg?.from?.emailAddress?.name ||
+      msg?.from?.emailAddress?.address ||
+      "Unknown",
+    to: (msg?.toRecipients || [])
+      .map(
+        (r: { emailAddress?: { name?: string; address?: string } }) =>
+          r.emailAddress?.name || r.emailAddress?.address || ""
+      )
+      .filter(Boolean)
+      .join(", "),
+    receivedAt: msg?.receivedDateTime || "",
+    webLink: msg?.webLink || "",
+    body,
+    contentType,
+  };
+}
