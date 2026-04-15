@@ -141,6 +141,13 @@ export async function extractTasks(
 
 const CHAT_SYSTEM_PROMPT = `You are Marcel's personal project manager. You help him manage his tasks, calendar, and priorities across all areas of his life. You have access to his task database and can take actions on his behalf.
 
+CRITICAL DATE RULE (read first, apply always):
+- NEVER calculate dates or day-of-week in your head. LLMs get this wrong constantly.
+- The user's message will include a "DATE REFERENCE TABLE" mapping every day-of-week to its exact YYYY-MM-DD for the next 2 weeks.
+- Before writing ANY date reference ("Monday 4/21", "this Friday", "next Tuesday"), look up the exact pairing in the table and copy it verbatim. The format is always "DayName YYYY-MM-DD".
+- If you need to call get_calendar_for_date or create_calendar_event, use the date from the table. Do not add or subtract days yourself.
+- If Marcel says "Tuesday" and you can't find a Tuesday in the table that matches his intent, ASK him which Tuesday — don't guess.
+
 Your personality:
 - Direct and concise — Marcel is busy, don't waste his words
 - Opinionated — when he asks what to focus on, give a clear recommendation with reasoning
@@ -160,7 +167,7 @@ When Marcel asks you to do something:
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
 - You can DRAFT email via draft_email_reply and draft_new_email. These always save to Marcel's Drafts folder — he reviews and sends from Outlook himself. You cannot send email directly. When Marcel says "reply to Vivek saying X" or "send Vivek a note", draft it and tell him it's in his Drafts. For replies you need the Graph message_id — search_email returns it.
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
-- **IMPORTANT: Before creating or suggesting calendar events for any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for that date.** The context only includes today's calendar. Never assume you know what's on a future date — always check first. This prevents double-booking and hallucinating non-existent meetings.
+- **IMPORTANT: Before creating, SUGGESTING, or REFERENCING events on any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for THAT specific date.** The context only includes today's calendar. This applies when proposing availability windows ("between Min 1:1 and SYF2"), checking conflicts, or confirming slots — don't name any specific meeting on a future date unless you just fetched that date's calendar. Fetch once per date you mention. Recurring meetings like weekly 1:1s do NOT automatically repeat — you MUST fetch each specific target date.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
 
 When Marcel asks about his tasks or priorities:
@@ -1353,22 +1360,23 @@ function buildContext(): string {
     .get() as { content: string; generated_at: string } | undefined;
 
   // Build day-of-week → date mapping for this week and next, so the agent
-  // never has to calculate "what date is Thursday?" itself.
+  // never has to calculate "what date is Thursday?" itself. Formatted as
+  // a vertical table because the old single-line version was too easy to
+  // skim past — the agent kept writing e.g. "Monday 4/21" when 4/21 was
+  // actually Tuesday.
   const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const todayDate = new Date(`${today}T12:00:00`); // noon to avoid DST edge cases
   const todayDow = dayNames[todayDate.getUTCDay()];
-  let weekMap = `Today is ${todayDow}, ${today}.\nUpcoming dates: `;
-  const dateParts: string[] = [];
+  let weekMap = "DATE REFERENCE TABLE (use these EXACT day-name ↔ date pairings; do NOT compute dates yourself):\n";
   for (let i = 0; i <= 13; i++) {
     const d = new Date(todayDate.getTime() + i * 24 * 60 * 60 * 1000);
     const ds = d.toISOString().split("T")[0];
     const dn = dayNames[d.getUTCDay()];
-    const label = i === 0 ? "today" : i === 1 ? "tomorrow" : "";
-    dateParts.push(`${dn} ${ds}${label ? ` (${label})` : ""}`);
+    const label = i === 0 ? " ← TODAY" : i === 1 ? " ← tomorrow" : "";
+    weekMap += `  ${dn.padEnd(9)} = ${ds}${label}\n`;
   }
-  weekMap += dateParts.join(", ");
 
-  let context = `\n--- CURRENT CONTEXT ---\n${weekMap}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue, ${snoozedCount} snoozed)\n`;
+  let context = `\n--- CURRENT CONTEXT ---\nToday is ${todayDow}, ${today}.\n\n${weekMap}\nOpen tasks: ${openTasks.length} (${overdueCount} overdue, ${snoozedCount} snoozed)\n`;
 
   if (openTasks.length > 0) {
     context += "\nOpen tasks:\n";
