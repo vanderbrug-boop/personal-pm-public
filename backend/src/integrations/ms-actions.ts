@@ -97,6 +97,40 @@ export async function draftNewEmail(
 }
 
 /**
+ * Lists the most recent drafts in the connected Outlook mailbox's
+ * Drafts folder. Use this to verify that a draft was actually created
+ * (after calling draft_email_reply or draft_new_email).
+ */
+export async function listRecentDrafts(limit: number = 10): Promise<Array<{
+  id: string;
+  subject: string;
+  to: string;
+  lastModified: string;
+  webLink: string;
+}>> {
+  const data = await graphRequest(
+    "GET",
+    `/me/mailFolders/drafts/messages?$top=${limit}&$orderby=lastModifiedDateTime desc&$select=id,subject,toRecipients,lastModifiedDateTime,webLink`
+  );
+  return (data?.value || []).map((m: {
+    id: string;
+    subject?: string;
+    toRecipients?: Array<{ emailAddress?: { address?: string; name?: string } }>;
+    lastModifiedDateTime?: string;
+    webLink?: string;
+  }) => ({
+    id: m.id,
+    subject: m.subject || "(no subject)",
+    to: (m.toRecipients || [])
+      .map((r) => r.emailAddress?.address || r.emailAddress?.name || "")
+      .filter(Boolean)
+      .join(", "),
+    lastModified: m.lastModifiedDateTime || "",
+    webLink: m.webLink || "",
+  }));
+}
+
+/**
  * Sends a brand-new email immediately. Does NOT save a draft first.
  */
 export async function sendNewEmail(

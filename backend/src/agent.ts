@@ -165,7 +165,12 @@ When Marcel asks you to do something:
 - You can read attachments from calendar events and emails. When Marcel asks about a CV, document, or file attached to a meeting or email, use get_event_attachments (with the ms_event_id from the calendar context) or search_email + get_email_attachments.
 - **search_email returns only a 255-char preview.** If Marcel asks about email content that spans longer than that — scheduling threads with multiple times/timezones/people, nested replies, anything where the preview is cut off mid-sentence — you MUST call get_email_full_body with the message_id to see the complete thread. Never tell Marcel "no critical items found" based on preview alone for a thread that's clearly active.
 - You can search SharePoint + OneDrive with search_sharepoint, and read any file you find with get_drive_item_content. Use this when Marcel asks to find a document, deck, report, or CV that isn't directly attached to a meeting. Reference attachments on calendar events are auto-resolved now, so get_event_attachments usually Just Works for linked files too.
-- You can DRAFT email via draft_email_reply and draft_new_email. These save to the connected Microsoft 365 Outlook mailbox's Drafts folder (NOT Gmail or other accounts — even if the source email arrived at a Gmail address). You cannot send directly. **When a draft is created, you MUST include the web_link from the tool result in your response as a clickable link, e.g. "[Open draft](<web_link>)". Without the link Marcel often can't find the draft because it may be in a different mailbox than he expects.** Also mention the recipient(s) so he can confirm the draft went to the right person. For replies, pass the Graph message_id from search_email.
+- You can DRAFT email via draft_email_reply and draft_new_email. These save to the connected Microsoft 365 Outlook mailbox's Drafts folder. You cannot send directly.
+  - **NEVER claim you drafted an email unless the draft_email_reply or draft_new_email tool was actually called in this turn AND returned ok: true with a draft_id.** Writing "I drafted a reply..." without an actual tool call is a hallucination — Marcel will open Drafts and find nothing.
+  - **You MUST include the web_link from the tool result as a clickable markdown link in your response**, e.g. "[Open draft in Outlook](<web_link>)". If you don't have a web_link, you didn't actually draft anything.
+  - Also mention the recipient(s) so Marcel can confirm.
+  - If Marcel asks "did my draft go through?" or "what drafts do I have?", call list_recent_drafts to verify — don't guess.
+  - For replies, pass the Graph message_id from search_email.
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
 - **IMPORTANT: Before creating, SUGGESTING, or REFERENCING events on any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for THAT specific date.** The context only includes today's calendar. This applies when proposing availability windows ("between Min 1:1 and SYF2"), checking conflicts, or confirming slots — don't name any specific meeting on a future date unless you just fetched that date's calendar. Fetch once per date you mention. Recurring meetings like weekly 1:1s do NOT automatically repeat — you MUST fetch each specific target date.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
@@ -400,6 +405,17 @@ const CHAT_TOOLS: ToolUnion[] = [
         },
       },
       required: ["query"],
+    },
+  },
+  {
+    name: "list_recent_drafts",
+    description:
+      "List the most recent drafts in the connected Outlook mailbox's Drafts folder. Use this to VERIFY a draft was actually created (after calling draft_email_reply or draft_new_email), or when Marcel asks 'did my draft go through?' / 'what drafts do I have?'. Returns subject, recipients, last-modified time, and web link for each draft.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        limit: { type: "number", description: "Max drafts to return (default 10)" },
+      },
     },
   },
   {
@@ -986,6 +1002,24 @@ async function executeToolCall(
         console.error("Chat agent: search_email failed:", err);
         return JSON.stringify({
           error: `Email search failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "list_recent_drafts": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { listRecentDrafts } = await import("./integrations/ms-actions.js");
+        const limit = (toolInput.limit as number) || 10;
+        const drafts = await listRecentDrafts(limit);
+        console.log(`Chat agent: listed ${drafts.length} recent draft(s)`);
+        return JSON.stringify({ ok: true, count: drafts.length, drafts });
+      } catch (err) {
+        console.error("Chat agent: list_recent_drafts failed:", err);
+        return JSON.stringify({
+          error: `List drafts failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
