@@ -443,13 +443,30 @@ export async function getMeetingTranscript(
       meetingId: "",
       transcriptCount: 0,
       content: "",
-      note: "Event has no Teams meeting, or the meeting lookup returned nothing. Only meetings you organized or attended as a registered participant expose transcripts.",
+      note: "Event has no Teams meeting, or the meeting lookup returned nothing.",
     };
   }
-  const listData = await graphRequest(
-    "GET",
-    `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`
-  );
+  console.log(`[ms-actions] getMeetingTranscript: meeting id=${meeting.id} subject="${meeting.subject}"`);
+
+  // Try beta first (some tenants only expose transcripts via beta), then v1.0
+  let listData: { value?: Array<{ id: string }> } | null = null;
+  for (const useBeta of [true, false]) {
+    try {
+      listData = await graphRequest(
+        "GET",
+        `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`,
+        undefined,
+        undefined,
+        { useBeta }
+      );
+      const count = listData?.value?.length ?? 0;
+      console.log(`[ms-actions] transcripts list (${useBeta ? "beta" : "v1.0"}): ${count} found`);
+      if (count > 0) break;
+    } catch (err) {
+      console.warn(`[ms-actions] transcripts list failed (${useBeta ? "beta" : "v1.0"}):`, err);
+    }
+  }
+
   const transcripts: Array<{ id: string }> = listData?.value || [];
   if (transcripts.length === 0) {
     return {
@@ -457,17 +474,24 @@ export async function getMeetingTranscript(
       meetingSubject: meeting.subject,
       transcriptCount: 0,
       content: "",
-      note: "No transcripts exist for this meeting. Transcription must be enabled during the call for a transcript to be created.",
+      note: `No transcripts returned by Graph API for meeting ${meeting.id}. Transcription must have been enabled during the call. If you can see it in Teams, this may be a Graph API permissions/timing issue.`,
     };
   }
   const chunks: string[] = [];
   for (const t of transcripts) {
-    const vtt = (await graphRequest(
-      "GET",
-      `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(t.id)}/content?$format=text/vtt`
-    )) as string;
-    if (typeof vtt === "string") {
-      chunks.push(vttToPlainText(vtt));
+    try {
+      const vtt = (await graphRequest(
+        "GET",
+        `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(t.id)}/content?$format=text/vtt`,
+        undefined,
+        undefined,
+        { useBeta: true }
+      )) as string;
+      if (typeof vtt === "string") {
+        chunks.push(vttToPlainText(vtt));
+      }
+    } catch (err) {
+      console.error(`[ms-actions] Failed to fetch transcript content ${t.id}:`, err);
     }
   }
   let content = chunks.join("\n\n--- next transcript ---\n\n");
@@ -517,10 +541,27 @@ export async function getMeetingAiInsights(
       note: "Event has no Teams meeting or lookup failed.",
     };
   }
-  const data = await graphRequest(
-    "GET",
-    `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/aiInsights`
-  );
+  console.log(`[ms-actions] getMeetingAiInsights: meeting id=${meeting.id} subject="${meeting.subject}"`);
+
+  // aiInsights is beta-only in many tenants
+  let data: { value?: unknown[] } | null = null;
+  for (const useBeta of [true, false]) {
+    try {
+      data = await graphRequest(
+        "GET",
+        `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/aiInsights`,
+        undefined,
+        undefined,
+        { useBeta }
+      );
+      const count = data?.value?.length ?? 0;
+      console.log(`[ms-actions] aiInsights (${useBeta ? "beta" : "v1.0"}): ${count} found`);
+      if (count > 0) break;
+    } catch (err) {
+      console.warn(`[ms-actions] aiInsights failed (${useBeta ? "beta" : "v1.0"}):`, err);
+    }
+  }
+
   const insights = data?.value || [];
   if (insights.length === 0) {
     return {
@@ -528,13 +569,13 @@ export async function getMeetingAiInsights(
       meetingSubject: meeting.subject,
       insightCount: 0,
       insights: [],
-      note: "No Copilot AI insights exist for this meeting. Copilot must have been enabled during the call.",
+      note: "No Copilot AI insights returned by Graph API. Copilot may not have been enabled during this call, or the API may not be available for your tenant/license.",
     };
   }
   return {
     meetingId: meeting.id,
     meetingSubject: meeting.subject,
     insightCount: insights.length,
-    insights,
+    insights: insights as MeetingAiInsightsResult["insights"],
   };
 }

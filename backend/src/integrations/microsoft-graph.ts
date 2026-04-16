@@ -294,9 +294,11 @@ export async function graphRequest(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
-  provider?: MSProvider
+  provider?: MSProvider,
+  options?: { useBeta?: boolean }
 ): Promise<any> {
   const resolved = provider || "microsoft";
+  const base = options?.useBeta ? "https://graph.microsoft.com/beta" : GRAPH_BASE;
   const token = await getAccessToken(resolved);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -304,7 +306,7 @@ export async function graphRequest(
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(`${GRAPH_BASE}${path}`, {
+  const res = await fetch(`${base}${path}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
