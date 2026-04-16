@@ -342,19 +342,46 @@ export async function getOnlineMeetingByJoinUrl(
 }
 
 /**
- * Resolves a calendar event → online meeting record. The calendar event
- * may carry an `onlineMeeting.joinUrl` which we hand to Graph to get the
- * full meeting metadata (participants, chat thread id, etc.).
+ * Resolves a calendar event → online meeting record.
+ *
+ * Strategy (in order):
+ * 1. Use event.onlineMeetingId → GET /me/onlineMeetings/{id}
+ *    This works for BOTH organizers AND attendees.
+ * 2. Fall back to JoinWebUrl filter (organizer-only, legacy path).
+ *
+ * The old code only used the JoinWebUrl filter, which silently returned
+ * nothing for meetings Marcel attended but didn't organize — breaking
+ * transcript and AI summary lookups.
  */
 export async function getOnlineMeetingForEvent(
   eventId: string
 ): Promise<OnlineMeetingSummary | null> {
   const ev = await graphRequest(
     "GET",
-    `/me/events/${encodeURIComponent(eventId)}?$select=onlineMeeting,subject`
+    `/me/events/${encodeURIComponent(eventId)}?$select=onlineMeeting,onlineMeetingId,subject`
   );
+
+  // Preferred: direct lookup via onlineMeetingId (works for attendees)
+  if (ev?.onlineMeetingId) {
+    try {
+      const meeting = await graphRequest(
+        "GET",
+        `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId)}`
+      ) as OnlineMeetingSummary;
+      if (meeting?.id) {
+        console.log(`[ms-actions] getOnlineMeetingForEvent: resolved via onlineMeetingId=${ev.onlineMeetingId}`);
+        return meeting;
+      }
+    } catch (err) {
+      console.warn(`[ms-actions] Direct meeting lookup failed for ${ev.onlineMeetingId}:`, err);
+      // Fall through to JoinWebUrl method
+    }
+  }
+
+  // Fallback: JoinWebUrl filter (organizer-only)
   const joinUrl: string | undefined = ev?.onlineMeeting?.joinUrl;
   if (!joinUrl) return null;
+  console.log(`[ms-actions] getOnlineMeetingForEvent: falling back to JoinWebUrl filter`);
   return getOnlineMeetingByJoinUrl(joinUrl);
 }
 
