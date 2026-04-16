@@ -421,8 +421,14 @@ app.get("/api/debug/ms-scopes", async (c) => {
       has_mail_readwrite:
         (r.scope || "").toLowerCase().includes("mail.readwrite") ||
         (decodeJwtScp(r.access_token) || "").toLowerCase().includes("mail.readwrite"),
+      has_transcript:
+        (r.scope || "").toLowerCase().includes("onlinemeetingtranscript") ||
+        (decodeJwtScp(r.access_token) || "").toLowerCase().includes("onlinemeetingtranscript"),
+      has_ai_insight:
+        (r.scope || "").toLowerCase().includes("onlinemeetingaiinsight") ||
+        (decodeJwtScp(r.access_token) || "").toLowerCase().includes("onlinemeetingaiinsight"),
     })),
-    note: "If has_mail_readwrite is false for 'microsoft', re-visit /auth/microsoft to re-consent with new scopes.",
+    note: "If has_transcript or has_ai_insight is false, re-visit /auth/microsoft to re-consent.",
   });
 });
 
