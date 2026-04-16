@@ -432,6 +432,75 @@ app.get("/api/debug/ms-scopes", async (c) => {
   });
 });
 
+// Debug: step-by-step transcript chain for a given ms_event_id
+app.get("/api/debug/transcript-chain/:eventId", async (c) => {
+  const eventId = c.req.param("eventId");
+  const steps: Array<{ step: string; result: unknown; error?: string }> = [];
+
+  try {
+    const { graphRequest } = await import("./integrations/microsoft-graph.js");
+
+    // Step 1: Get calendar event
+    try {
+      const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting,onlineMeetingId`);
+      steps.push({ step: "1_get_event", result: { subject: ev?.subject, onlineMeetingId: ev?.onlineMeetingId, joinUrl: ev?.onlineMeeting?.joinUrl } });
+
+      // Step 2: Get meeting via onlineMeetingId
+      if (ev?.onlineMeetingId) {
+        try {
+          const meeting = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId)}`);
+          steps.push({ step: "2_get_meeting_by_id", result: { id: meeting?.id, subject: meeting?.subject, chatThreadId: meeting?.chatInfo?.threadId } });
+
+          // Step 3a: Try beta transcripts
+          try {
+            const betaTranscripts = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`, undefined, undefined, { useBeta: true });
+            steps.push({ step: "3a_transcripts_beta", result: { count: betaTranscripts?.value?.length, items: (betaTranscripts?.value || []).map((t: any) => ({ id: t.id, createdDateTime: t.createdDateTime })) } });
+          } catch (err: any) {
+            steps.push({ step: "3a_transcripts_beta", result: null, error: err.message });
+          }
+
+          // Step 3b: Try v1.0 transcripts
+          try {
+            const v1Transcripts = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`);
+            steps.push({ step: "3b_transcripts_v1", result: { count: v1Transcripts?.value?.length } });
+          } catch (err: any) {
+            steps.push({ step: "3b_transcripts_v1", result: null, error: err.message });
+          }
+
+          // Step 4: Try beta AI insights
+          try {
+            const betaInsights = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/aiInsights`, undefined, undefined, { useBeta: true });
+            steps.push({ step: "4_ai_insights_beta", result: { count: betaInsights?.value?.length } });
+          } catch (err: any) {
+            steps.push({ step: "4_ai_insights_beta", result: null, error: err.message });
+          }
+
+        } catch (err: any) {
+          steps.push({ step: "2_get_meeting_by_id", result: null, error: err.message });
+        }
+      }
+
+      // Step 2b: Fallback - JoinWebUrl filter
+      if (ev?.onlineMeeting?.joinUrl) {
+        try {
+          const filter = encodeURIComponent(`JoinWebUrl eq '${ev.onlineMeeting.joinUrl}'`);
+          const fallback = await graphRequest("GET", `/me/onlineMeetings?$filter=${filter}`);
+          steps.push({ step: "2b_joinurl_filter", result: { count: fallback?.value?.length, ids: (fallback?.value || []).map((m: any) => m.id) } });
+        } catch (err: any) {
+          steps.push({ step: "2b_joinurl_filter", result: null, error: err.message });
+        }
+      }
+
+    } catch (err: any) {
+      steps.push({ step: "1_get_event", result: null, error: err.message });
+    }
+  } catch (err: any) {
+    steps.push({ step: "0_import", result: null, error: err.message });
+  }
+
+  return c.json({ eventId, steps });
+});
+
 // Debug: dump ms_message_id coverage + sample source_urls for email tasks
 app.get("/api/debug/email-tasks", (c) => {
   const rows = db
