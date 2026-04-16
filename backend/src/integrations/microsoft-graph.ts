@@ -98,6 +98,7 @@ export function getAuthUrl(): string {
     redirect_uri: redirectUri,
     scope: scopes,
     response_mode: "query",
+    prompt: "consent",  // Force re-consent so new scopes are granted
   });
 
   return `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/authorize?${params}`;
