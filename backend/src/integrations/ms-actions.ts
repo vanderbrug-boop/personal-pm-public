@@ -356,30 +356,50 @@ export async function getOnlineMeetingByJoinUrl(
 export async function getOnlineMeetingForEvent(
   eventId: string
 ): Promise<OnlineMeetingSummary | null> {
-  const ev = await graphRequest(
-    "GET",
-    `/me/events/${encodeURIComponent(eventId)}?$select=onlineMeeting,onlineMeetingId,subject`
-  );
+  // Try beta first — it has onlineMeetingId which works for attendees.
+  // v1.0 on some tenants rejects onlineMeetingId in $select entirely.
+  let ev: Record<string, unknown> | null = null;
+  for (const useBeta of [true, false]) {
+    try {
+      const selectFields = useBeta
+        ? "onlineMeeting,onlineMeetingId,subject"
+        : "onlineMeeting,subject"; // v1.0 may not support onlineMeetingId
+      ev = await graphRequest(
+        "GET",
+        `/me/events/${encodeURIComponent(eventId)}?$select=${selectFields}`,
+        undefined,
+        undefined,
+        { useBeta }
+      );
+      console.log(`[ms-actions] getOnlineMeetingForEvent (${useBeta ? "beta" : "v1.0"}): subject="${ev?.subject}" onlineMeetingId=${ev?.onlineMeetingId || "n/a"}`);
+      if (ev) break;
+    } catch (err) {
+      console.warn(`[ms-actions] Event lookup failed (${useBeta ? "beta" : "v1.0"}):`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (!ev) return null;
 
   // Preferred: direct lookup via onlineMeetingId (works for attendees)
-  if (ev?.onlineMeetingId) {
+  if (ev.onlineMeetingId) {
     try {
       const meeting = await graphRequest(
         "GET",
-        `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId)}`
+        `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId as string)}`,
+        undefined,
+        undefined,
+        { useBeta: true }
       ) as OnlineMeetingSummary;
       if (meeting?.id) {
         console.log(`[ms-actions] getOnlineMeetingForEvent: resolved via onlineMeetingId=${ev.onlineMeetingId}`);
         return meeting;
       }
     } catch (err) {
-      console.warn(`[ms-actions] Direct meeting lookup failed for ${ev.onlineMeetingId}:`, err);
-      // Fall through to JoinWebUrl method
+      console.warn(`[ms-actions] Direct meeting lookup failed for ${ev.onlineMeetingId}:`, err instanceof Error ? err.message : err);
     }
   }
 
   // Fallback: JoinWebUrl filter (organizer-only)
-  const joinUrl: string | undefined = ev?.onlineMeeting?.joinUrl;
+  const joinUrl: string | undefined = (ev.onlineMeeting as { joinUrl?: string })?.joinUrl;
   if (!joinUrl) return null;
   console.log(`[ms-actions] getOnlineMeetingForEvent: falling back to JoinWebUrl filter`);
   return getOnlineMeetingByJoinUrl(joinUrl);

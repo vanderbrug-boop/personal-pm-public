@@ -442,7 +442,7 @@ app.get("/api/debug/transcript-chain/:eventId", async (c) => {
 
     // Step 1: Get calendar event
     try {
-      const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting,onlineMeetingId`);
+      const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting,onlineMeetingId`, undefined, undefined, { useBeta: true });
       steps.push({ step: "1_get_event", result: { subject: ev?.subject, onlineMeetingId: ev?.onlineMeetingId, joinUrl: ev?.onlineMeeting?.joinUrl } });
 
       // Step 2: Get meeting via onlineMeetingId
