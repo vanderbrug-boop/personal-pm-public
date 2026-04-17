@@ -16,7 +16,7 @@ import { generateMorningBriefing } from "./services/morning-briefing.js";
 import { generateEveningBriefing } from "./services/evening-briefing.js";
 import { generateWeeklyReview } from "./services/weekly-review.js";
 import { initPush, getVapidPublicKey, saveSubscription, removeSubscription } from "./services/push.js";
-import { getTodayPT } from "./timezone.js";
+import { getTodayPT, getTodayBoundsPT } from "./timezone.js";
 import { isGoogleConnected, syncCalendar } from "./integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendar, scanEmails, preferredMicrosoftProvider } from "./integrations/microsoft-graph.js";
 import { isSlackConnected, scanSlackMessages } from "./integrations/slack.js";
