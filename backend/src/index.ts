@@ -588,6 +588,18 @@ app.post("/api/chat/clear", (c) => {
   return c.json({ cleared: true });
 });
 
+// Debug: show all calendar events in the DB for today
+app.get("/api/debug/calendar-db", (c) => {
+  const { start, end } = getTodayBoundsPT();
+  const events = db.prepare(
+    `SELECT id, title, start_time, end_time, provider, calendar_id, calendar_name, ms_event_id, google_event_id, synced_at
+     FROM calendar_events
+     WHERE start_time >= ? AND start_time < ?
+     ORDER BY start_time`
+  ).all(start, end);
+  return c.json({ todayStart: start, todayEnd: end, count: events.length, events });
+});
+
 // Debug: dump ms_message_id coverage + sample source_urls for email tasks
 app.get("/api/debug/email-tasks", (c) => {
   const rows = db
