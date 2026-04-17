@@ -442,52 +442,58 @@ app.get("/api/debug/transcript-chain/:eventId", async (c) => {
 
     // Step 1: Get calendar event
     try {
-      const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting,onlineMeetingId`, undefined, undefined, { useBeta: true });
-      steps.push({ step: "1_get_event", result: { subject: ev?.subject, onlineMeetingId: ev?.onlineMeetingId, joinUrl: ev?.onlineMeeting?.joinUrl } });
+      // Get event WITHOUT onlineMeetingId (doesn't exist on this tenant)
+      const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting`);
+      const joinUrl = ev?.onlineMeeting?.joinUrl;
+      steps.push({ step: "1_get_event", result: { subject: ev?.subject, joinUrl } });
 
-      // Step 2: Get meeting via onlineMeetingId
-      if (ev?.onlineMeetingId) {
+      if (joinUrl) {
+        // Step 2a: JoinWebUrl filter (v1.0 - organizer only)
         try {
-          const meeting = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId)}`);
-          steps.push({ step: "2_get_meeting_by_id", result: { id: meeting?.id, subject: meeting?.subject, chatThreadId: meeting?.chatInfo?.threadId } });
+          const filter = encodeURIComponent(`JoinWebUrl eq '${joinUrl}'`);
+          const v1Result = await graphRequest("GET", `/me/onlineMeetings?$filter=${filter}`);
+          const meetings = v1Result?.value || [];
+          steps.push({ step: "2a_joinurl_v1", result: { count: meetings.length, ids: meetings.map((m: any) => m.id) } });
 
-          // Step 3a: Try beta transcripts
-          try {
-            const betaTranscripts = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`, undefined, undefined, { useBeta: true });
-            steps.push({ step: "3a_transcripts_beta", result: { count: betaTranscripts?.value?.length, items: (betaTranscripts?.value || []).map((t: any) => ({ id: t.id, createdDateTime: t.createdDateTime })) } });
-          } catch (err: any) {
-            steps.push({ step: "3a_transcripts_beta", result: null, error: err.message });
+          if (meetings.length > 0) {
+            const meetingId = meetings[0].id;
+            // Step 3: Try transcripts
+            try {
+              const t = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`, undefined, undefined, { useBeta: true });
+              steps.push({ step: "3_transcripts_beta", result: { count: t?.value?.length, items: (t?.value || []).map((x: any) => ({ id: x.id, createdDateTime: x.createdDateTime })) } });
+            } catch (err: any) {
+              steps.push({ step: "3_transcripts_beta", result: null, error: err.message });
+            }
+            // Step 4: Try AI insights
+            try {
+              const ai = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meetingId)}/aiInsights`, undefined, undefined, { useBeta: true });
+              steps.push({ step: "4_ai_insights_beta", result: { count: ai?.value?.length } });
+            } catch (err: any) {
+              steps.push({ step: "4_ai_insights_beta", result: null, error: err.message });
+            }
           }
-
-          // Step 3b: Try v1.0 transcripts
-          try {
-            const v1Transcripts = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`);
-            steps.push({ step: "3b_transcripts_v1", result: { count: v1Transcripts?.value?.length } });
-          } catch (err: any) {
-            steps.push({ step: "3b_transcripts_v1", result: null, error: err.message });
-          }
-
-          // Step 4: Try beta AI insights
-          try {
-            const betaInsights = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/aiInsights`, undefined, undefined, { useBeta: true });
-            steps.push({ step: "4_ai_insights_beta", result: { count: betaInsights?.value?.length } });
-          } catch (err: any) {
-            steps.push({ step: "4_ai_insights_beta", result: null, error: err.message });
-          }
-
         } catch (err: any) {
-          steps.push({ step: "2_get_meeting_by_id", result: null, error: err.message });
+          steps.push({ step: "2a_joinurl_v1", result: null, error: err.message });
         }
-      }
 
-      // Step 2b: Fallback - JoinWebUrl filter
-      if (ev?.onlineMeeting?.joinUrl) {
+        // Step 2b: JoinWebUrl filter (beta - might work for attendees)
         try {
-          const filter = encodeURIComponent(`JoinWebUrl eq '${ev.onlineMeeting.joinUrl}'`);
-          const fallback = await graphRequest("GET", `/me/onlineMeetings?$filter=${filter}`);
-          steps.push({ step: "2b_joinurl_filter", result: { count: fallback?.value?.length, ids: (fallback?.value || []).map((m: any) => m.id) } });
+          const filter = encodeURIComponent(`JoinWebUrl eq '${joinUrl}'`);
+          const betaResult = await graphRequest("GET", `/me/onlineMeetings?$filter=${filter}`, undefined, undefined, { useBeta: true });
+          const meetings = betaResult?.value || [];
+          steps.push({ step: "2b_joinurl_beta", result: { count: meetings.length, ids: meetings.map((m: any) => m.id) } });
+
+          if (meetings.length > 0 && !steps.some(s => s.step === "3_transcripts_beta")) {
+            const meetingId = meetings[0].id;
+            try {
+              const t = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`, undefined, undefined, { useBeta: true });
+              steps.push({ step: "3b_transcripts_beta_via_beta_meeting", result: { count: t?.value?.length } });
+            } catch (err: any) {
+              steps.push({ step: "3b_transcripts_beta_via_beta_meeting", result: null, error: err.message });
+            }
+          }
         } catch (err: any) {
-          steps.push({ step: "2b_joinurl_filter", result: null, error: err.message });
+          steps.push({ step: "2b_joinurl_beta", result: null, error: err.message });
         }
       }
 

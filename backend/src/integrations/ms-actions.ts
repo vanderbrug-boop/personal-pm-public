@@ -356,53 +356,40 @@ export async function getOnlineMeetingByJoinUrl(
 export async function getOnlineMeetingForEvent(
   eventId: string
 ): Promise<OnlineMeetingSummary | null> {
-  // Try beta first — it has onlineMeetingId which works for attendees.
-  // v1.0 on some tenants rejects onlineMeetingId in $select entirely.
-  let ev: Record<string, unknown> | null = null;
+  // Get event — don't request onlineMeetingId as it doesn't exist on all tenants
+  const ev = await graphRequest(
+    "GET",
+    `/me/events/${encodeURIComponent(eventId)}?$select=onlineMeeting,subject`
+  );
+  const joinUrl: string | undefined = ev?.onlineMeeting?.joinUrl;
+  if (!joinUrl) {
+    console.log(`[ms-actions] getOnlineMeetingForEvent: no joinUrl on event "${ev?.subject}"`);
+    return null;
+  }
+  console.log(`[ms-actions] getOnlineMeetingForEvent: event="${ev?.subject}" joinUrl present`);
+
+  // Try JoinWebUrl filter on both beta and v1.0
   for (const useBeta of [true, false]) {
     try {
-      const selectFields = useBeta
-        ? "onlineMeeting,onlineMeetingId,subject"
-        : "onlineMeeting,subject"; // v1.0 may not support onlineMeetingId
-      ev = await graphRequest(
+      const filter = encodeURIComponent(`JoinWebUrl eq '${joinUrl}'`);
+      const data = await graphRequest(
         "GET",
-        `/me/events/${encodeURIComponent(eventId)}?$select=${selectFields}`,
+        `/me/onlineMeetings?$filter=${filter}`,
         undefined,
         undefined,
         { useBeta }
       );
-      console.log(`[ms-actions] getOnlineMeetingForEvent (${useBeta ? "beta" : "v1.0"}): subject="${ev?.subject}" onlineMeetingId=${ev?.onlineMeetingId || "n/a"}`);
-      if (ev) break;
-    } catch (err) {
-      console.warn(`[ms-actions] Event lookup failed (${useBeta ? "beta" : "v1.0"}):`, err instanceof Error ? err.message : err);
-    }
-  }
-  if (!ev) return null;
-
-  // Preferred: direct lookup via onlineMeetingId (works for attendees)
-  if (ev.onlineMeetingId) {
-    try {
-      const meeting = await graphRequest(
-        "GET",
-        `/me/onlineMeetings/${encodeURIComponent(ev.onlineMeetingId as string)}`,
-        undefined,
-        undefined,
-        { useBeta: true }
-      ) as OnlineMeetingSummary;
-      if (meeting?.id) {
-        console.log(`[ms-actions] getOnlineMeetingForEvent: resolved via onlineMeetingId=${ev.onlineMeetingId}`);
-        return meeting;
+      if (data?.value?.[0]) {
+        console.log(`[ms-actions] getOnlineMeetingForEvent: resolved via JoinWebUrl (${useBeta ? "beta" : "v1.0"}) → id=${data.value[0].id}`);
+        return data.value[0] as OnlineMeetingSummary;
       }
     } catch (err) {
-      console.warn(`[ms-actions] Direct meeting lookup failed for ${ev.onlineMeetingId}:`, err instanceof Error ? err.message : err);
+      console.warn(`[ms-actions] JoinWebUrl filter failed (${useBeta ? "beta" : "v1.0"}):`, err instanceof Error ? err.message : err);
     }
   }
 
-  // Fallback: JoinWebUrl filter (organizer-only)
-  const joinUrl: string | undefined = (ev.onlineMeeting as { joinUrl?: string })?.joinUrl;
-  if (!joinUrl) return null;
-  console.log(`[ms-actions] getOnlineMeetingForEvent: falling back to JoinWebUrl filter`);
-  return getOnlineMeetingByJoinUrl(joinUrl);
+  console.log(`[ms-actions] getOnlineMeetingForEvent: JoinWebUrl filter returned empty — Marcel likely isn't the organizer`);
+  return null;
 }
 
 // ---------- Transcripts & Copilot AI insights ----------
