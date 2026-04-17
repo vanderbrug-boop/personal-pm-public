@@ -35,12 +35,13 @@ export async function syncWorkCalendarForDate(
   const dayEndUTC = ptToUTC(`${date}T23:59:59`);
 
   const data = await graphGet(
-    `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,onlineMeeting&$orderby=start/dateTime&$top=100`,
+    `/me/calendarView?startDateTime=${dayStartUTC}&endDateTime=${dayEndUTC}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,isCancelled,onlineMeeting&$orderby=start/dateTime&$top=100`,
     { Prefer: 'outlook.timezone="America/Los_Angeles"' },
     provider
   );
 
   const events = data.value || [];
+  const seenIds = new Set<string>();
   const upsertStmt = db.prepare(`
     INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, category, provider, join_url, web_link, synced_at)
     VALUES (?, ?, ?, ?, ?, 'Outlook', 'work', 'microsoft', ?, ?, datetime('now'))
@@ -52,6 +53,10 @@ export async function syncWorkCalendarForDate(
   let synced = 0;
   for (const event of events) {
     if (!event.subject) continue;
+    if (event.isCancelled) {
+      if (event.id) seenIds.add(event.id);
+      continue;
+    }
     let startTimeStr: string;
     let endTimeStr: string;
     if (event.isAllDay) {
@@ -65,11 +70,28 @@ export async function syncWorkCalendarForDate(
     }
     const title = event.isAllDay ? `[All day] ${event.subject}` : event.subject;
     const eventId = event.id || crypto.randomUUID();
+    if (event.id) seenIds.add(event.id);
     const joinUrl = event.onlineMeeting?.joinUrl || null;
     const webLink = event.webLink || null;
     upsertStmt.run(crypto.randomUUID(), eventId, title, startTimeStr, endTimeStr, joinUrl, webLink);
     synced++;
   }
+
+  // Prune deleted/cancelled events for this date
+  const pruneRes = db
+    .prepare(
+      `DELETE FROM calendar_events
+       WHERE provider = 'microsoft'
+         AND start_time >= ?
+         AND start_time < ?
+         AND ms_event_id IS NOT NULL
+         AND ms_event_id NOT IN (SELECT value FROM json_each(?))`
+    )
+    .run(dayStartUTC, dayEndUTC, JSON.stringify(Array.from(seenIds)));
+  if (pruneRes.changes > 0) {
+    console.log(`Microsoft Calendar: pruned ${pruneRes.changes} stale event(s) for ${date}`);
+  }
+
   console.log(`Microsoft Calendar: synced ${synced} events for ${date}`);
   return { synced };
 }
@@ -814,7 +836,7 @@ export async function syncWorkCalendar(
   let data: any;
   try {
     data = await graphGet(
-      `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,onlineMeeting&$orderby=start/dateTime&$top=100`,
+      `/me/calendarView?startDateTime=${todayStartISO}&endDateTime=${todayEndISO}&$select=subject,start,end,location,webLink,organizer,attendees,bodyPreview,isAllDay,isCancelled,onlineMeeting&$orderby=start/dateTime&$top=100`,
       { Prefer: 'outlook.timezone="America/Los_Angeles"' },
       provider
     );
@@ -857,6 +879,13 @@ export async function syncWorkCalendar(
       console.log(
         `[ms-calendar]   SKIP (no subject) id=${event.id} start=${JSON.stringify(event.start)} isAllDay=${event.isAllDay}`
       );
+      continue;
+    }
+    // Skip cancelled events — they show as greyed-out in Outlook but
+    // shouldn't appear on the PM dashboard.
+    if (event.isCancelled) {
+      console.log(`[ms-calendar]   SKIP (cancelled) "${event.subject}"`);
+      if (event.id) seenIds.add(event.id); // still mark as seen so pruning doesn't re-delete
       continue;
     }
 
@@ -916,8 +945,9 @@ export async function syncWorkCalendar(
     synced++;
   }
 
-  // Prune events deleted in Outlook. Scoped to today's window + the
-  // microsoft-primary calendar only.
+  // Prune events deleted/cancelled in Outlook. Scoped to today's window +
+  // the microsoft-primary calendar. This removes both deleted events
+  // (not in Graph response) and previously-synced cancelled events.
   const pruneRes = db
     .prepare(
       `DELETE FROM calendar_events

@@ -235,6 +235,8 @@ export async function syncCalendar(): Promise<{
       if (!seenByCalendar.has(cal.id)) seenByCalendar.set(cal.id, new Set());
       for (const event of events.data.items || []) {
         if (!event.id || !event.summary) continue;
+        // Skip cancelled events (Google uses status = "cancelled")
+        if (event.status === "cancelled") continue;
         seenByCalendar.get(cal.id)!.add(event.id);
 
         const isAllDay = !event.start?.dateTime;
