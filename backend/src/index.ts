@@ -565,6 +565,29 @@ app.get("/api/debug/transcript-speakers/:eventId", async (c) => {
   }
 });
 
+// Debug: call getMeetingTranscript directly and show what it returns
+app.get("/api/debug/transcript-full/:eventId", async (c) => {
+  try {
+    const { getMeetingTranscript } = await import("./integrations/ms-actions.js");
+    const result = await getMeetingTranscript(c.req.param("eventId"));
+    return c.json({
+      speakers: result.speakers,
+      calendarAttendees: result.calendarAttendees,
+      transcriptCount: result.transcriptCount,
+      contentFirst3000chars: result.content.slice(0, 3000),
+      note: result.note,
+    });
+  } catch (err: any) {
+    return c.json({ error: err.message });
+  }
+});
+
+// Clear chat history (so agent doesn't use cached wrong answers)
+app.post("/api/chat/clear", (c) => {
+  db.prepare("DELETE FROM chat_messages").run();
+  return c.json({ cleared: true });
+});
+
 // Debug: dump ms_message_id coverage + sample source_urls for email tasks
 app.get("/api/debug/email-tasks", (c) => {
   const rows = db
