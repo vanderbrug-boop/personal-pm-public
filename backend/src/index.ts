@@ -507,6 +507,64 @@ app.get("/api/debug/transcript-chain/:eventId", async (c) => {
   return c.json({ eventId, steps });
 });
 
+// Debug: show VTT sample + extracted speakers for a meeting
+app.get("/api/debug/transcript-speakers/:eventId", async (c) => {
+  try {
+    const { graphRequest } = await import("./integrations/microsoft-graph.js");
+    const eventId = c.req.param("eventId");
+
+    // Get event
+    const ev = await graphRequest("GET", `/me/events/${encodeURIComponent(eventId)}?$select=subject,onlineMeeting,attendees`);
+    const joinUrl = ev?.onlineMeeting?.joinUrl;
+    if (!joinUrl) return c.json({ error: "No joinUrl on event" });
+
+    // Get attendees from calendar
+    const calAttendees = (ev?.attendees || []).map((a: any) => ({
+      name: a.emailAddress?.name,
+      email: a.emailAddress?.address,
+      response: a.status?.response,
+    }));
+
+    // Get meeting
+    const filter = encodeURIComponent(`JoinWebUrl eq '${joinUrl}'`);
+    const meetingData = await graphRequest("GET", `/me/onlineMeetings?$filter=${filter}`);
+    const meeting = meetingData?.value?.[0];
+    if (!meeting) return c.json({ error: "JoinWebUrl filter returned empty", calAttendees });
+
+    // Get latest transcript
+    const tList = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts`, undefined, undefined, { useBeta: true });
+    const latest = tList?.value?.[0];
+    if (!latest) return c.json({ error: "No transcripts", meetingId: meeting.id, calAttendees });
+
+    // Fetch VTT content
+    const vtt = await graphRequest("GET", `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(latest.id)}/content?$format=text/vtt`, undefined, undefined, { useBeta: true });
+
+    const vttType = typeof vtt;
+    const vttSample = typeof vtt === "string" ? vtt.slice(0, 2000) : JSON.stringify(vtt).slice(0, 2000);
+
+    // Extract speakers
+    const speakers = new Set<string>();
+    if (typeof vtt === "string") {
+      for (const line of vtt.split(/\r?\n/)) {
+        const m = line.trim().match(/^<v\s+([^>]+)>/);
+        if (m) speakers.add(m[1]);
+      }
+    }
+
+    return c.json({
+      subject: ev.subject,
+      calAttendees,
+      vttType,
+      vttSampleFirst2000chars: vttSample,
+      extractedSpeakers: [...speakers],
+      transcriptId: latest.id,
+      transcriptCreated: latest.createdDateTime,
+    });
+  } catch (err: any) {
+    return c.json({ error: err.message });
+  }
+});
+
 // Debug: dump ms_message_id coverage + sample source_urls for email tasks
 app.get("/api/debug/email-tasks", (c) => {
   const rows = db
