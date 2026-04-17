@@ -43,10 +43,11 @@ export async function syncWorkCalendarForDate(
   const events = data.value || [];
   const seenIds = new Set<string>();
   const upsertStmt = db.prepare(`
-    INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, category, provider, join_url, web_link, synced_at)
-    VALUES (?, ?, ?, ?, ?, 'Outlook', 'work', 'microsoft', ?, ?, datetime('now'))
+    INSERT INTO calendar_events (id, ms_event_id, title, start_time, end_time, calendar_name, calendar_id, category, provider, join_url, web_link, synced_at)
+    VALUES (?, ?, ?, ?, ?, 'Outlook Calendar', 'microsoft-primary', 'work', 'microsoft', ?, ?, datetime('now'))
     ON CONFLICT(ms_event_id) DO UPDATE SET
       title = excluded.title, start_time = excluded.start_time, end_time = excluded.end_time,
+      calendar_name = excluded.calendar_name, calendar_id = excluded.calendar_id,
       join_url = excluded.join_url, web_link = excluded.web_link, synced_at = excluded.synced_at
   `);
 
@@ -865,6 +866,7 @@ export async function syncWorkCalendar(
       start_time = excluded.start_time,
       end_time = excluded.end_time,
       calendar_name = excluded.calendar_name,
+      calendar_id = excluded.calendar_id,
       category = excluded.category,
       attendees = excluded.attendees,
       organizer = excluded.organizer,
@@ -945,14 +947,13 @@ export async function syncWorkCalendar(
     synced++;
   }
 
-  // Prune events deleted/cancelled in Outlook. Scoped to today's window +
-  // the microsoft-primary calendar. This removes both deleted events
-  // (not in Graph response) and previously-synced cancelled events.
+  // Prune events deleted/cancelled in Outlook. Scoped to today's window.
+  // Uses provider = 'microsoft' (not calendar_id) because older syncs
+  // left calendar_id as NULL.
   const pruneRes = db
     .prepare(
       `DELETE FROM calendar_events
        WHERE provider = 'microsoft'
-         AND calendar_id = 'microsoft-primary'
          AND start_time >= ?
          AND start_time < ?
          AND ms_event_id IS NOT NULL
