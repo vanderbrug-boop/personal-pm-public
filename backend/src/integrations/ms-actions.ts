@@ -404,6 +404,19 @@ export async function getOnlineMeetingForEvent(
  *
  * We want "Alice: Hello everyone" one line per utterance.
  */
+/**
+ * Extract unique speaker names from VTT content. These are the people
+ * who actually SPOKE during the meeting (not just mentioned in conversation).
+ */
+function extractSpeakers(vtt: string): string[] {
+  const speakers = new Set<string>();
+  for (const line of vtt.split(/\r?\n/)) {
+    const match = line.trim().match(/^<v\s+([^>]+)>/);
+    if (match) speakers.add(match[1]);
+  }
+  return [...speakers];
+}
+
 function vttToPlainText(vtt: string): string {
   const lines = vtt.split(/\r?\n/);
   const out: string[] = [];
@@ -433,6 +446,10 @@ export interface MeetingTranscriptResult {
   meetingSubject?: string;
   transcriptCount: number;
   content: string; // plain text, concatenated if multiple transcripts
+  /** People who SPOKE in the transcript (from VTT speaker labels) */
+  speakers?: string[];
+  /** People on the calendar invitation (from event.attendees) */
+  calendarAttendees?: string[];
   note?: string;
 }
 
@@ -484,33 +501,57 @@ export async function getMeetingTranscript(
       note: `No transcripts returned by Graph API for meeting ${meeting.id}. Transcription must have been enabled during the call. If you can see it in Teams, this may be a Graph API permissions/timing issue.`,
     };
   }
+  // Only fetch the most recent transcript (first item, sorted by createdDateTime desc)
+  // For recurring meetings there may be many historical transcripts.
+  const latest = transcripts[0];
+  const allSpeakers = new Set<string>();
   const chunks: string[] = [];
-  for (const t of transcripts) {
-    try {
-      const vtt = (await graphRequest(
-        "GET",
-        `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(t.id)}/content?$format=text/vtt`,
-        undefined,
-        undefined,
-        { useBeta: true }
-      )) as string;
-      if (typeof vtt === "string") {
-        chunks.push(vttToPlainText(vtt));
-      }
-    } catch (err) {
-      console.error(`[ms-actions] Failed to fetch transcript content ${t.id}:`, err);
+
+  try {
+    const vtt = (await graphRequest(
+      "GET",
+      `/me/onlineMeetings/${encodeURIComponent(meeting.id)}/transcripts/${encodeURIComponent(latest.id)}/content?$format=text/vtt`,
+      undefined,
+      undefined,
+      { useBeta: true }
+    )) as string;
+    if (typeof vtt === "string") {
+      chunks.push(vttToPlainText(vtt));
+      for (const s of extractSpeakers(vtt)) allSpeakers.add(s);
     }
+  } catch (err) {
+    console.error(`[ms-actions] Failed to fetch transcript content ${latest.id}:`, err);
   }
-  let content = chunks.join("\n\n--- next transcript ---\n\n");
+
+  let content = chunks.join("\n");
   const MAX_CHARS = 80_000;
   if (content.length > MAX_CHARS) {
     content = content.slice(0, MAX_CHARS) + `\n\n[...truncated from ${content.length} chars]`;
   }
+
+  // Fetch calendar event attendees for cross-reference
+  let calendarAttendees: string[] = [];
+  try {
+    const ev = await graphRequest(
+      "GET",
+      `/me/events/${encodeURIComponent(eventId)}?$select=attendees`
+    );
+    calendarAttendees = (ev?.attendees || [])
+      .map((a: { emailAddress?: { name?: string; address?: string }; status?: { response?: string } }) =>
+        a.emailAddress?.name || a.emailAddress?.address || ""
+      )
+      .filter(Boolean);
+  } catch (err) {
+    console.warn(`[ms-actions] Failed to fetch event attendees:`, err instanceof Error ? err.message : err);
+  }
+
   return {
     meetingId: meeting.id,
     meetingSubject: meeting.subject,
     transcriptCount: transcripts.length,
     content,
+    speakers: [...allSpeakers],
+    calendarAttendees,
   };
 }
 
