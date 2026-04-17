@@ -545,12 +545,32 @@ export async function getMeetingTranscript(
     console.warn(`[ms-actions] Failed to fetch event attendees:`, err instanceof Error ? err.message : err);
   }
 
+  const speakerList = [...allSpeakers];
+
+  // Prepend a clear attendee section to the content so the agent can't
+  // miss it or hallucinate attendees from conversation mentions.
+  let attendeeHeader = "=== VERIFIED MEETING ATTENDANCE ===\n";
+  attendeeHeader += "SPEAKERS (confirmed present — spoke during the meeting):\n";
+  if (speakerList.length > 0) {
+    for (const s of speakerList) attendeeHeader += `  - ${s}\n`;
+  } else {
+    attendeeHeader += "  (no speaker labels found in transcript)\n";
+  }
+  attendeeHeader += "CALENDAR INVITEES (on the invitation list):\n";
+  if (calendarAttendees.length > 0) {
+    for (const a of calendarAttendees) attendeeHeader += `  - ${a}\n`;
+  } else {
+    attendeeHeader += "  (could not fetch attendee list)\n";
+  }
+  attendeeHeader += "NOTE: People mentioned BY NAME in the dialogue but NOT in the above lists are NOT attendees — they were merely discussed.\n";
+  attendeeHeader += "=== END ATTENDANCE ===\n\n";
+
   return {
     meetingId: meeting.id,
     meetingSubject: meeting.subject,
     transcriptCount: transcripts.length,
-    content,
-    speakers: [...allSpeakers],
+    content: attendeeHeader + content,
+    speakers: speakerList,
     calendarAttendees,
   };
 }
