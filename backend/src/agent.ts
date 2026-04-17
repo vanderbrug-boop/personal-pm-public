@@ -175,7 +175,8 @@ When Marcel asks you to do something:
 - You can create / move / cancel calendar events via create_calendar_event, update_calendar_event, and cancel_calendar_event. Use create_calendar_event for "schedule X" or "block time for X"; include is_online_meeting=true if it should be a Teams meeting. Use update_calendar_event to move or rename; event_id is the ms_event_id from the calendar context. cancel_calendar_event sends notices to attendees if Marcel is the organizer, otherwise just removes it from his calendar.
 - **IMPORTANT: Before creating, SUGGESTING, or REFERENCING events on any date other than today, you MUST first call get_calendar_for_date to fetch the actual calendar for THAT specific date.** The context only includes today's calendar. This applies when proposing availability windows ("between Min 1:1 and SYF2"), checking conflicts, or confirming slots — don't name any specific meeting on a future date unless you just fetched that date's calendar. Fetch once per date you mention. Recurring meetings like weekly 1:1s do NOT automatically repeat — you MUST fetch each specific target date.
 - You can inspect Teams meetings via get_teams_meeting_details — useful when Marcel asks about meeting logistics, join URLs, or participants for an upcoming/past Teams call.
-- You can read **Teams meeting transcripts** via get_meeting_transcript and **Copilot AI summaries** via get_meeting_ai_summary. When Marcel asks "summarize the [meeting name]", "what did we decide in X?", "what action items came out of Y?", or "access the transcript for Z": try get_meeting_ai_summary first; if no insights, fall back to get_meeting_transcript. event_id is the ms_event_id from calendar context.
+- **For meeting summaries, minutes, attendees, or action items: ALWAYS use generate_meeting_minutes as the primary tool.** It fetches the transcript AND runs a dedicated summarization pass that produces comprehensive structured output (attendees, topics, decisions, action items with owners). When Marcel asks "summarize X meeting", "meeting minutes for X", "who attended X", "what did we decide in X", or "action items from X" — call generate_meeting_minutes. The output is pre-formatted — present it to Marcel as-is, do not reorganize or re-summarize it.
+- get_meeting_transcript is for raw transcript access only (when Marcel asks for exact quotes or specific dialogue). get_meeting_ai_summary checks for Microsoft Copilot insights (usually unavailable on this tenant). Neither should be your first choice for meeting summaries.
 - **Attendee accuracy rules for transcripts**: get_meeting_transcript returns "speakers" (people who SPOKE, extracted from VTT speaker labels) and "calendarAttendees" (people on the calendar invite). Use BOTH to determine who actually attended:
   - "speakers" = confirmed present — they spoke during the meeting
   - "calendarAttendees" who didn't speak = likely present but silent (or joined and left without speaking)
@@ -609,9 +610,21 @@ const CHAT_TOOLS: ToolUnion[] = [
     },
   },
   {
+    name: "generate_meeting_minutes",
+    description:
+      "Generate comprehensive, structured meeting minutes from a Teams meeting transcript. Produces Copilot-quality output: attendees, discussion topics with sub-points, decisions, and action items with owners. Use this when Marcel asks for 'meeting minutes', 'meeting summary', 'what happened in X meeting', 'attendees and action items', or any request for structured meeting output. This is the PRIMARY tool for meeting summaries — it fetches the transcript AND runs a dedicated summarization pass. Much better output than get_meeting_transcript alone.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        event_id: { type: "string", description: "Microsoft Graph calendar event id (ms_event_id)" },
+      },
+      required: ["event_id"],
+    },
+  },
+  {
     name: "get_meeting_ai_summary",
     description:
-      "Fetch Copilot-generated AI insights for a Teams meeting: meeting notes, action items, and mentions of Marcel. This is Microsoft's own AI output; much more concise than the raw transcript. Use first when Marcel asks for a meeting summary — fall back to get_meeting_transcript if no insights exist (Copilot wasn't enabled).",
+      "Fetch Copilot-generated AI insights for a Teams meeting. Returns Microsoft's own AI output if available. Usually returns empty (insightCount 0) — in that case use generate_meeting_minutes instead.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -1392,6 +1405,67 @@ async function executeToolCall(
         console.error("Chat agent: get_teams_meeting_details failed:", err);
         return JSON.stringify({
           error: `Teams lookup failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+
+    case "generate_meeting_minutes": {
+      if (!isMicrosoftConnected()) {
+        return JSON.stringify({ error: "Microsoft 365 not connected." });
+      }
+      try {
+        const { getMeetingTranscript } = await import(
+          "./integrations/ms-actions.js"
+        );
+        const { generateMeetingMinutes } = await import(
+          "./services/meeting-minutes.js"
+        );
+        const transcript = await getMeetingTranscript(
+          toolInput.event_id as string
+        );
+        if (!transcript.content || transcript.transcriptCount === 0) {
+          return JSON.stringify({
+            ok: false,
+            note: transcript.note || "No transcript available for this meeting.",
+          });
+        }
+        // Get event details for date/time
+        const { graphRequest } = await import("./integrations/microsoft-graph.js");
+        let meetingDate = "";
+        let meetingTime = "";
+        try {
+          const ev = await graphRequest(
+            "GET",
+            `/me/events/${encodeURIComponent(toolInput.event_id as string)}?$select=start,end`
+          );
+          if (ev?.start?.dateTime) {
+            const { formatTimePT } = await import("./timezone.js");
+            const startDt = new Date(ev.start.dateTime + "Z");
+            meetingDate = startDt.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "America/Los_Angeles" });
+            meetingTime = formatTimePT(startDt.toISOString());
+            if (ev?.end?.dateTime) {
+              meetingTime += " - " + formatTimePT(new Date(ev.end.dateTime + "Z").toISOString());
+            }
+          }
+        } catch {}
+        const minutes = await generateMeetingMinutes(
+          transcript.content,
+          transcript.meetingSubject || "Meeting",
+          meetingDate,
+          meetingTime,
+        );
+        console.log(
+          `Chat agent: generated meeting minutes for "${transcript.meetingSubject}" (${minutes.length} chars)`
+        );
+        return JSON.stringify({
+          ok: true,
+          minutes,
+          note: "Present these minutes to Marcel directly. They are already formatted — do not reorganize or summarize them further. Just output the minutes as-is.",
+        });
+      } catch (err) {
+        console.error("Chat agent: generate_meeting_minutes failed:", err);
+        return JSON.stringify({
+          error: `Meeting minutes generation failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
