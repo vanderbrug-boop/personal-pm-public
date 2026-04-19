@@ -21,10 +21,10 @@ interface TaskListProps {
 
 const PRIMARY_FILTERS: Array<{ key: string; label: string }> = [
   { key: "all", label: "All" },
-  { key: "work", label: "AcuraStem" },
-  { key: "home", label: "Home" },
-  { key: "family", label: "Family" },
-  { key: "creative", label: "Creative" },
+  { key: "work", label: LIFE_AREA_LABELS.work },
+  { key: "home", label: LIFE_AREA_LABELS.home },
+  { key: "family", label: LIFE_AREA_LABELS.family },
+  { key: "creative", label: LIFE_AREA_LABELS.creative },
 ];
 
 const MORE_FILTERS: Array<{ key: string; label: string }> = [

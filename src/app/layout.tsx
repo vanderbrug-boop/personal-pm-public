@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Personal PM",
-  description: "Marcel's personal project manager",
+  description: "Personal project manager — AI-curated focus list, calendar, and chat assistant",
   applicationName: "Personal PM",
   appleWebApp: {
     capable: true,

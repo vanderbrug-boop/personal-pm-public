@@ -54,7 +54,7 @@ const tasks = [
   },
   {
     id: crypto.randomUUID(),
-    title: "Charlotte field trip permission slip",
+    title: "Sign field trip permission slip",
     description: null,
     category: "family",
     priority: "high",
@@ -192,7 +192,7 @@ const events = [
   {
     id: crypto.randomUUID(),
     google_event_id: "seed-cal-1",
-    title: "Charlotte gymnastics drop-off",
+    title: "Gymnastics drop-off",
     start_time: todayAt(9, 0),
     end_time: todayAt(9, 30),
     calendar_name: "Family",
@@ -205,7 +205,7 @@ const events = [
     title: "Andrew Butler call — adropin analogs",
     start_time: todayAt(11, 0),
     end_time: todayAt(12, 0),
-    calendar_name: "AcuraStem",
+    calendar_name: "Work",
     calendar_id: "work",
     category: "work",
   },

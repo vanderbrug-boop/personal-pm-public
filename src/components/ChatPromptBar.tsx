@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { USER_CONTEXT } from "@/lib/user-context";
 
 interface ChatPromptBarProps {
   onTap: () => void;
@@ -12,7 +13,7 @@ const PLACEHOLDERS = [
   "Scan my OneNote GTD notebook",
   "What's on my calendar?",
   "Add a task...",
-  "Summarize my AcuraStem tasks",
+  `Summarize my ${USER_CONTEXT.companyName} tasks`,
   "What's overdue?",
 ];
 

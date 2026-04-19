@@ -1,15 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.js";
 import { computeBehavioralPatterns } from "./behavioral-patterns.js";
+import { getUserContext, getUserBioBlock } from "../config/user-context.js";
 
-const CURATION_SYSTEM_PROMPT = `You are Marcel's AI focus curator. Your job is to analyze his open tasks, calendar, and behavioral patterns, and recommend what he should focus on RIGHT NOW.
+function getCurationSystemPrompt(): string {
+  const { firstName } = getUserContext();
+  return `You are ${firstName}'s AI focus curator. Your job is to analyze ${firstName}'s open tasks, calendar, and behavioral patterns, and recommend what to focus on RIGHT NOW.
 
-About Marcel:
-- CSO of AcuraStem, a biotech company developing ALS therapeutics
-- Father of Charlotte (11, 5th grade) — gymnastics, school projects
-- Married to Belinda; shared family Google Calendar
-- Working on a creative animated YouTube series
-- Based in San Francisco
+${getUserBioBlock()}
 
 Your output must be ONLY valid JSON with this exact structure:
 {
@@ -21,14 +19,14 @@ Your output must be ONLY valid JSON with this exact structure:
 Rules:
 - Pick 3-5 tasks max for the focus list, ordered by impact
 - Weight due dates heavily — overdue and due-today tasks almost always make the list
-- Messages from Sam Alworth (CEO) are always high priority
 - Consider the time of day and day of week (don't suggest work tasks at 9pm Saturday)
-- If behavioral patterns show Marcel ignores certain types of tasks, deprioritize them slightly but still surface them occasionally with a nudge
+- If behavioral patterns show ${firstName} ignores certain types of tasks, deprioritize them slightly but still surface them occasionally with a nudge
 - Tasks that are aging without action deserve a nudge
-- IMPORTANT: Pay special attention to "waiting" tasks (delegated to others). If Marcel asked someone for something 5+ days ago and hasn't gotten it, surface it in the focus list or nudge — he likely needs to follow up. Include the person's name: "You asked [name] for X [N] days ago — time to follow up?"
+- IMPORTANT: Pay special attention to "waiting" tasks (delegated to others). If ${firstName} asked someone for something 5+ days ago and hasn't gotten it, surface it in the focus list or nudge — he likely needs to follow up. Include the person's name: "You asked [name] for X [N] days ago — time to follow up?"
 - Keep reasoning and nudge SHORT — one sentence each max
 
 Return ONLY valid JSON. No explanation, no markdown.`;
+}
 
 interface TaskRow {
   id: string;
@@ -133,13 +131,13 @@ ${calendarStr}
 
 ${patterns}
 
-Pick the top 3-5 tasks Marcel should focus on right now and explain why.`;
+Pick the top 3-5 tasks ${getUserContext().firstName} should focus on right now and explain why.`;
 
   try {
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
       max_tokens: 512,
-      system: CURATION_SYSTEM_PROMPT,
+      system: getCurationSystemPrompt(),
       messages: [{ role: "user", content: userMessage }],
     });
 

@@ -16,11 +16,11 @@ interface ProjectDetailPanelProps {
 }
 
 const CATEGORIES = [
-  { value: "work", label: "AcuraStem" },
-  { value: "home", label: "Home" },
-  { value: "family", label: "Family" },
-  { value: "creative", label: "Creative" },
-] as const;
+  { value: "work" as const, label: LIFE_AREA_LABELS.work },
+  { value: "home" as const, label: LIFE_AREA_LABELS.home },
+  { value: "family" as const, label: LIFE_AREA_LABELS.family },
+  { value: "creative" as const, label: LIFE_AREA_LABELS.creative },
+];
 
 export function ProjectDetailPanel({
   project,

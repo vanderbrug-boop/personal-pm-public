@@ -3,15 +3,13 @@ import db from "../db.js";
 import { computeBehavioralPatterns } from "./behavioral-patterns.js";
 import { sendPushToAll } from "./push.js";
 import { getTodayPT, getDayOfWeekPT, getTodayBoundsPT, formatTimePT } from "../timezone.js";
+import { getUserContext, getUserBioBlock } from "../config/user-context.js";
 
-const MORNING_SYSTEM_PROMPT = `You are Marcel's AI personal project manager. Your job is to generate his morning briefing — a concise, personal daily digest that helps him start his day with clarity.
+function getMorningSystemPrompt(): string {
+  const { firstName } = getUserContext();
+  return `You are ${firstName}'s AI personal project manager. Your job is to generate the morning briefing — a concise, personal daily digest that helps start the day with clarity.
 
-About Marcel:
-- CSO of AcuraStem, a biotech company developing ALS therapeutics
-- Father of Charlotte (11, 5th grade) — gymnastics, school projects
-- Married to Belinda; shared family Google Calendar
-- Working on a creative animated YouTube series
-- Based in San Francisco
+${getUserBioBlock()}
 
 Your output must be ONLY valid JSON with this exact structure:
 {
@@ -24,9 +22,9 @@ Your output must be ONLY valid JSON with this exact structure:
     {
       "time": "11:00 AM",
       "title": "Weekly Sync",
-      "attendees": ["Andrew Butler"],
+      "attendees": ["Person Name"],
       "related_task_ids": ["task-id-1", "task-id-2"],
-      "prep_note": "3 adropin tasks to discuss with Andrew"
+      "prep_note": "Brief note about what to prep"
     }
   ]
 }
@@ -34,15 +32,15 @@ Your output must be ONLY valid JSON with this exact structure:
 Rules:
 - Pick 3-5 tasks max for the focus list, ordered by impact
 - Weight due dates heavily — overdue and due-today tasks almost always make the list
-- Messages from Sam Alworth (CEO) are always high priority
 - The greeting should mention the most important thing about the day: overdue items, big meetings, delegation follow-ups, or if it's a light day, say so
-- If there are delegation follow-ups (people Marcel is waiting on), mention the most urgent one in the greeting
-- The calendar_summary should be useful: "5 meetings, first at 9:00 AM (1:1 with Sam)" not just "5 meetings"
-- For each work meeting today that would benefit from prep (skip personal/family events like lunch, gym, 1:1 with Belinda), identify which open tasks are relevant by matching attendee names, meeting title, topic, or project keywords. Include a brief prep_note.
+- If there are delegation follow-ups (people ${firstName} is waiting on), mention the most urgent one in the greeting
+- The calendar_summary should be useful: "5 meetings, first at 9:00 AM (1:1 with X)" not just "5 meetings"
+- For each work meeting today that would benefit from prep (skip personal/family events), identify which open tasks are relevant by matching attendee names, meeting title, topic, or project keywords. Include a brief prep_note.
 - meeting_prep should only include meetings that have relevant open tasks. Empty array if no meetings need prep.
 - Keep everything SHORT — this is a glanceable morning briefing, not a report
 
 Return ONLY valid JSON. No explanation, no markdown.`;
+}
 
 interface TaskRow {
   id: string;
@@ -201,7 +199,7 @@ export async function generateMorningBriefing(): Promise<MorningBriefingContent 
     delegationStr = "No stale delegations.\n";
   }
 
-  const userMessage = `Good morning! Generate Marcel's morning briefing.
+  const userMessage = `Good morning! Generate the morning briefing.
 
 Date: ${dayOfWeek}, ${today}
 Overdue tasks: ${overdueCount}
@@ -224,7 +222,7 @@ Generate the morning briefing JSON.`;
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
       max_tokens: 768,
-      system: MORNING_SYSTEM_PROMPT,
+      system: getMorningSystemPrompt(),
       messages: [{ role: "user", content: userMessage }],
     });
 

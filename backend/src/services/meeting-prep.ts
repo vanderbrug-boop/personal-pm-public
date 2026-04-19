@@ -1,22 +1,22 @@
 import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.js";
 import { sendPushToAll, logNotification, wasNotificationSent } from "./push.js";
+import { getUserContext, getUserBioBlock } from "../config/user-context.js";
 
-const MEETING_PREP_SYSTEM_PROMPT = `You are Marcel's meeting prep assistant. Given an upcoming meeting and his open tasks, decide:
-1. Does this meeting need task prep? (Skip personal, social, family events like lunch, gym, 1:1 with Belinda, school pickup)
+function getMeetingPrepSystemPrompt(): string {
+  const { firstName } = getUserContext();
+  return `You are ${firstName}'s meeting prep assistant. Given an upcoming meeting and open tasks, decide:
+1. Does this meeting need task prep? (Skip personal, social, family events like lunch, gym, school pickup, routine family check-ins)
 2. If yes, which tasks are relevant? Match by attendee names, meeting title, topic, project keywords, or anything contextually related.
 
-About Marcel:
-- CSO of AcuraStem, a biotech company developing ALS therapeutics
-- Father of Charlotte (11, 5th grade) — gymnastics, school projects
-- Married to Belinda; shared family Google Calendar
-- Working on a creative animated YouTube series
+${getUserBioBlock()}
 
 Return ONLY valid JSON:
 { "needs_prep": boolean, "task_ids": ["id1", "id2"], "prep_note": "Brief note about what to discuss/prepare" }
 
 Return task_ids as empty array and needs_prep as false if no prep needed.
 Return ONLY valid JSON. No explanation, no markdown.`;
+}
 
 interface CalendarEventRow {
   id: string;
@@ -136,11 +136,11 @@ export async function checkUpcomingMeetings(): Promise<void> {
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-20250514",
         max_tokens: 256,
-        system: MEETING_PREP_SYSTEM_PROMPT,
+        system: getMeetingPrepSystemPrompt(),
         messages: [
           {
             role: "user",
-            content: `${meetingContext}\n\nMarcel's open tasks:\n${taskList}\n\nDoes this meeting need task prep?`,
+            content: `${meetingContext}\n\nOpen tasks:\n${taskList}\n\nDoes this meeting need task prep?`,
           },
         ],
       });

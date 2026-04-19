@@ -1,5 +1,6 @@
 import webPush from "web-push";
 import db from "../db.js";
+import { getUserContext } from "../config/user-context.js";
 
 interface PushSubscriptionRow {
   id: string;
@@ -39,7 +40,7 @@ export function initPush() {
   }
 
   webPush.setVapidDetails(
-    "mailto:marcel@acurastem.com",
+    `mailto:${getUserContext().email}`,
     vapidPublicKey,
     vapidPrivateKey
   );

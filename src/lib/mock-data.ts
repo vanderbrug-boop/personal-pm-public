@@ -37,7 +37,7 @@ export const mockTasks: Task[] = [
   },
   {
     id: "3",
-    title: "Charlotte field trip permission slip",
+    title: "Sign field trip permission slip",
     category: "family",
     priority: "high",
     status: "open",
@@ -126,7 +126,7 @@ export const mockTasks: Task[] = [
 export const mockCalendarEvents: CalendarEvent[] = [
   {
     id: "cal-1",
-    title: "Charlotte gymnastics drop-off",
+    title: "Gymnastics drop-off",
     startTime: todayAt(9, 0),
     endTime: todayAt(9, 30),
     category: "family",
@@ -153,7 +153,7 @@ export const mockChatMessages: ChatMessage[] = [
     id: "msg-1",
     role: "assistant",
     content:
-      "Good morning, Marcel. You have 2 items that need attention today — the Vivek email is 4 days old now, and Charlotte's permission slip is due Monday. I'd also suggest using your 3 PM free block for the storyboard review.",
+      "Good morning. You have 2 items that need attention today — the Vivek email is 4 days old now, and the permission slip is due Monday. I'd also suggest using your 3 PM free block for the storyboard review.",
     createdAt: todayAt(7, 0),
   },
   {

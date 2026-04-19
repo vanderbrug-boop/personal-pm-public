@@ -1,6 +1,7 @@
 import { WebClient } from "@slack/web-api";
 import db from "../db.js";
 import { extractTasks } from "../agent.js";
+import { getUserContext } from "../config/user-context.js";
 
 let client: WebClient | null = null;
 
@@ -40,31 +41,37 @@ async function getMarcelUserId(): Promise<string | null> {
 
   const slack = getClient();
 
-  // The bot token's auth.test tells us the bot's own ID, not Marcel's.
-  // We need Marcel's user ID to filter messages that mention him.
-  // Look for it in environment or try to find it from users.list.
+  // The bot token's auth.test tells us the bot's own ID, not the user's.
+  // We need the user's own Slack ID to filter messages that mention them.
+  // Prefer SLACK_USER_ID env var; fall back to users.list name lookup.
+  if (process.env.SLACK_USER_ID) {
+    marcelUserId = process.env.SLACK_USER_ID;
+    return marcelUserId;
+  }
+  // Back-compat with original env var name
   if (process.env.SLACK_MARCEL_USER_ID) {
     marcelUserId = process.env.SLACK_MARCEL_USER_ID;
     return marcelUserId;
   }
 
-  // Search users for Marcel
+  // Search users by configured first name
   try {
+    const firstNameLower = getUserContext().firstName.toLowerCase();
     const result = await slack.users.list({ limit: 200 });
     for (const member of result.members || []) {
       if (
-        member.profile?.real_name?.toLowerCase().includes("marcel") ||
-        member.profile?.display_name?.toLowerCase().includes("marcel")
+        member.profile?.real_name?.toLowerCase().includes(firstNameLower) ||
+        member.profile?.display_name?.toLowerCase().includes(firstNameLower)
       ) {
         marcelUserId = member.id || null;
         console.log(
-          `Found Marcel's Slack user ID: ${marcelUserId} (${member.profile?.real_name})`
+          `Found user's Slack ID: ${marcelUserId} (${member.profile?.real_name})`
         );
         return marcelUserId;
       }
     }
   } catch (err) {
-    console.error("Failed to look up Marcel's user ID:", err);
+    console.error("Failed to look up user's Slack ID:", err);
   }
 
   return null;
@@ -216,11 +223,12 @@ export async function scanSlackMessages(): Promise<{
       // - Messages from Marcel (these become "waiting" tasks)
       const relevantMessages: SlackMessage[] = [];
 
+      const userFirstNameLower = getUserContext().firstName.toLowerCase();
       for (const msg of messages) {
         const mentionsMarcel =
           marcelId &&
           (msg.text?.includes(`<@${marcelId}>`) ||
-            msg.text?.toLowerCase().includes("marcel"));
+            msg.text?.toLowerCase().includes(userFirstNameLower));
         const isFromMarcel = marcelId && msg.user === marcelId;
         const isDm = channel.is_im;
 
@@ -329,16 +337,17 @@ export async function scanSlackMessages(): Promise<{
           const capped = groupMsgs.slice(-15);
 
           const isThread = capped.length > 1;
+          const userFirstName = getUserContext().firstName;
           const batchText = capped
             .map((m) => {
               const fromMarcel = marcelId && m.user === marcelId;
               let prefix: string;
               if (fromMarcel) {
-                prefix = "[Message FROM Marcel]";
+                prefix = `[Message FROM ${userFirstName}]`;
               } else if (m.senderName) {
-                prefix = `[Message to Marcel from ${m.senderName} in #${channel.name}]`;
+                prefix = `[Message to ${userFirstName} from ${m.senderName} in #${channel.name}]`;
               } else {
-                prefix = `[Message to Marcel in #${channel.name}]`;
+                prefix = `[Message to ${userFirstName} in #${channel.name}]`;
               }
               return `${prefix}\n${m.text}`;
             })

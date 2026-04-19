@@ -1,4 +1,5 @@
 import { getGreeting, formatDate } from "@/lib/utils";
+import { USER_CONTEXT } from "@/lib/user-context";
 
 interface HeaderProps {
   taskCount?: number;
@@ -17,7 +18,7 @@ export function Header({ taskCount, onAvatarTap, onRefresh, refreshing }: Header
           className="font-semibold"
           style={{ fontSize: 16, color: "var(--text-primary)" }}
         >
-          {getGreeting()}, Marcel
+          {getGreeting()}, {USER_CONTEXT.firstName}
         </h1>
         <div className="flex items-center gap-2">
           <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>

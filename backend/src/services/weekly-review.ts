@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.js";
 import { computeBehavioralPatterns } from "./behavioral-patterns.js";
+import { getUserContext } from "../config/user-context.js";
 
 interface ReviewTask {
   id: string;
@@ -126,7 +127,8 @@ export async function generateWeeklyReview(): Promise<WeeklyReviewData> {
       const anthropic = new Anthropic({ apiKey });
       const patterns = computeBehavioralPatterns();
 
-      const prompt = `You are Marcel's weekly review assistant. Analyze his week and give a brief summary.
+      const firstName = getUserContext().firstName;
+      const prompt = `You are ${firstName}'s weekly review assistant. Analyze the week and give a brief summary.
 
 Week stats:
 - Completed: ${completedThisWeek.length} tasks
@@ -156,7 +158,7 @@ ${patterns}
 
 Return ONLY valid JSON with this structure:
 {
-  "wins": "One sentence celebrating what Marcel accomplished this week",
+  "wins": "One sentence celebrating what ${firstName} accomplished this week",
   "concerns": "One sentence about what needs attention (stale tasks, overdue items, waiting too long)",
   "suggestion": "One actionable suggestion for next week"
 }`;

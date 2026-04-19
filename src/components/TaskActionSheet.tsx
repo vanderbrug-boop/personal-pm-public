@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import type { ApiTask, ApiProject } from "@/lib/api";
 import { api } from "@/lib/api";
+import { LIFE_AREA_LABELS } from "@/lib/colors";
 
 interface TaskActionSheetProps {
   task: ApiTask;
@@ -17,10 +18,10 @@ interface TaskActionSheetProps {
 type SubMenu = null | "snooze" | "waiting" | "category" | "priority" | "due" | "project";
 
 const CATEGORIES = [
-  { value: "work", label: "AcuraStem", color: "var(--work-border)" },
-  { value: "home", label: "Home", color: "var(--home-border)" },
-  { value: "family", label: "Family", color: "var(--family-border)" },
-  { value: "creative", label: "Creative", color: "var(--creative-border)" },
+  { value: "work", label: LIFE_AREA_LABELS.work, color: "var(--work-border)" },
+  { value: "home", label: LIFE_AREA_LABELS.home, color: "var(--home-border)" },
+  { value: "family", label: LIFE_AREA_LABELS.family, color: "var(--family-border)" },
+  { value: "creative", label: LIFE_AREA_LABELS.creative, color: "var(--creative-border)" },
 ] as const;
 
 const PRIORITIES = [
@@ -162,7 +163,7 @@ export function TaskActionSheet({
                 color: `var(--${task.category === "work" ? "work" : task.category === "family" ? "family" : task.category === "creative" ? "creative" : "home"}-text)`,
               }}
             >
-              {task.category === "work" ? "AcuraStem" : task.category.charAt(0).toUpperCase() + task.category.slice(1)}
+              {LIFE_AREA_LABELS[task.category as keyof typeof LIFE_AREA_LABELS] || (task.category.charAt(0).toUpperCase() + task.category.slice(1))}
             </span>
             <span
               className="inline-flex items-center rounded-full px-2 py-0.5"
@@ -201,7 +202,7 @@ export function TaskActionSheet({
               }
               iconBg="var(--creative-bg)"
               label="Category"
-              subtitle={task.category === "work" ? "AcuraStem" : task.category.charAt(0).toUpperCase() + task.category.slice(1)}
+              subtitle={LIFE_AREA_LABELS[task.category as keyof typeof LIFE_AREA_LABELS] || (task.category.charAt(0).toUpperCase() + task.category.slice(1))}
               onClick={() => setSubMenu("category")}
             />
 

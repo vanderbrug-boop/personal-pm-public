@@ -1,7 +1,7 @@
 {
   "name": "Personal PM",
   "short_name": "PM",
-  "description": "Marcel's personal project manager",
+  "description": "Personal project manager",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FFFFFF",

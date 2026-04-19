@@ -15,10 +15,10 @@ interface CreateProjectModalProps {
 }
 
 const CATEGORIES: Array<{ value: string; label: string }> = [
-  { value: "work", label: "AcuraStem" },
-  { value: "home", label: "Home" },
-  { value: "family", label: "Family" },
-  { value: "creative", label: "Creative" },
+  { value: "work", label: LIFE_AREA_LABELS.work },
+  { value: "home", label: LIFE_AREA_LABELS.home },
+  { value: "family", label: LIFE_AREA_LABELS.family },
+  { value: "creative", label: LIFE_AREA_LABELS.creative },
 ];
 
 export function CreateProjectModal({

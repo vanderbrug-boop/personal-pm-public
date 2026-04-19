@@ -42,8 +42,10 @@ export const PRIORITY_COLORS = {
   },
 };
 
+import { USER_CONTEXT } from "./user-context";
+
 export const LIFE_AREA_LABELS: Record<LifeArea, string> = {
-  work: "AcuraStem",
+  work: USER_CONTEXT.companyName,
   home: "Home",
   family: "Family",
   creative: "Creative",

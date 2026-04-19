@@ -10,15 +10,13 @@ import {
 } from "../timezone.js";
 import { isGoogleConnected, syncCalendarForDate } from "../integrations/google-calendar.js";
 import { isMicrosoftConnected, syncWorkCalendarForDate } from "../integrations/microsoft-graph.js";
+import { getUserContext, getUserBioBlock } from "../config/user-context.js";
 
-const EVENING_SYSTEM_PROMPT = `You are Marcel's AI personal project manager. Your job is to generate his evening briefing — a concise, personal end-of-day digest that helps him wrap up and prepare for tomorrow.
+function getEveningSystemPrompt(): string {
+  const { firstName } = getUserContext();
+  return `You are ${firstName}'s AI personal project manager. Your job is to generate the evening briefing — a concise, personal end-of-day digest that helps wrap up and prepare for tomorrow.
 
-About Marcel:
-- CSO of AcuraStem, a biotech company developing ALS therapeutics
-- Father of Charlotte (11, 5th grade) — gymnastics, school projects
-- Married to Belinda; shared family Google Calendar
-- Working on a creative animated YouTube series
-- Based in San Francisco
+${getUserBioBlock()}
 
 Your output must be ONLY valid JSON with this exact structure:
 {
@@ -45,6 +43,7 @@ Rules:
 - Keep everything SHORT — this is a glanceable evening wrap-up, not a report
 
 Return ONLY valid JSON. No explanation, no markdown.`;
+}
 
 interface TaskRow {
   id: string;
@@ -193,7 +192,7 @@ export async function generateEveningBriefing(): Promise<EveningBriefingContent 
     tomorrowCalStr = "No events tomorrow.\n";
   }
 
-  const userMessage = `Generate Marcel's evening briefing.
+  const userMessage = `Generate the evening briefing.
 
 Date: ${today} (wrapping up)
 Tomorrow: ${tomorrowDay}, ${tomorrow}
@@ -215,7 +214,7 @@ Generate the evening briefing JSON.`;
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
       max_tokens: 768,
-      system: EVENING_SYSTEM_PROMPT,
+      system: getEveningSystemPrompt(),
       messages: [{ role: "user", content: userMessage }],
     });
 

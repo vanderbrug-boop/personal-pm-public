@@ -1,6 +1,7 @@
 import db from "../db.js";
 import { extractTasks } from "../agent.js";
 import { getTodayBoundsPT, getTodayPT, ptToUTC } from "../timezone.js";
+import { getUserContext } from "../config/user-context.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
@@ -470,7 +471,7 @@ async function fetchSentMessages(
         out.push({
           id: msg.id,
           subject: msg.subject || "(no subject)",
-          from: "Marcel (you)",
+          from: `${getUserContext().firstName} (you)`,
           to: toList,
           preview: msg.bodyPreview || "",
           webLink: msg.webLink || `outlook:${msg.id}`,
@@ -577,14 +578,15 @@ export async function scanEmails(
 
       // Cap at 15 most recent messages to stay within reasonable prompt size
       const capped = threadMsgs.slice(-15);
+      const userFirstName = getUserContext().firstName;
 
       const isThread = capped.length > 1;
       const batchText = capped
         .map((m) => {
           if (m.direction === "outbound") {
-            return `[Email FROM Marcel TO ${m.to}]\nSubject: ${m.subject}\n${m.preview}`;
+            return `[Email FROM ${userFirstName} TO ${m.to}]\nSubject: ${m.subject}\n${m.preview}`;
           }
-          return `[Email FROM ${m.from} TO Marcel]\nSubject: ${m.subject}\n${m.preview}`;
+          return `[Email FROM ${m.from} TO ${userFirstName}]\nSubject: ${m.subject}\n${m.preview}`;
         })
         .join("\n\n---\n\n");
 

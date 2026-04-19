@@ -7,8 +7,11 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
+import { getUserContext } from "../config/user-context.js";
 
-const MINUTES_SYSTEM_PROMPT = `You are a meeting-minutes generator for AcuraStem, a biotech company developing ALS therapeutics. Your job is to produce comprehensive, structured meeting minutes from a raw transcript.
+function getMinutesSystemPrompt(): string {
+  const { companyName } = getUserContext();
+  return `You are a meeting-minutes generator${companyName && companyName !== "Work" ? ` for ${companyName}` : ""}. Your job is to produce comprehensive, structured meeting minutes from a raw transcript.
 
 OUTPUT FORMAT (follow this exactly):
 
@@ -62,6 +65,7 @@ RULES:
 - Each action item MUST have an owner in parentheses.
 - Do not editorialize or add information not in the transcript.
 - If a topic was discussed but no decision was reached, note that explicitly.`;
+}
 
 let client: Anthropic | null = null;
 
@@ -85,7 +89,7 @@ export async function generateMeetingMinutes(
   const response = await anthropic.messages.create({
     model: "claude-sonnet-4-20250514",
     max_tokens: 8192,
-    system: MINUTES_SYSTEM_PROMPT,
+    system: getMinutesSystemPrompt(),
     messages: [
       {
         role: "user",
